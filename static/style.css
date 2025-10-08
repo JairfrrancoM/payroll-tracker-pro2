@@ -40,6 +40,18 @@ button:hover {
   background: #265ef2;
 }
 
+.btn-green {
+  background: #28a745;
+  color: #fff;
+  border-radius: 6px;
+  padding: 8px 12px;
+  display: inline-block;
+  text-decoration: none;
+  border: none;
+  cursor: pointer;
+}
+.btn-green:hover { background: #218838 }
+
 .error {
   color: red;
   text-align: center;
