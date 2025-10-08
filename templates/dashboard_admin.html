@@ -87,13 +87,13 @@
           <td class="total">{{ t['total_time_fmt'] }}</td>
           <td class="actions">
             {% if t['state'] == 'pending' %}
-              <button title="Iniciar" aria-label="Iniciar" onclick='action("start", {{ t["id"] }})'>▶</button>
+              <button title="Iniciar" aria-label="Iniciar" data-cmd="start" data-id="{{ t['id'] }}">▶</button>
             {% elif t['state'] == 'running' %}
-              <button title="Pausar" aria-label="Pausar" onclick='action("pause", {{ t["id"] }})'>⏸</button>
-              <button title="Finalizar" aria-label="Finalizar" onclick='action("finish", {{ t["id"] }})'>✓</button>
+              <button title="Pausar" aria-label="Pausar" data-cmd="pause" data-id="{{ t['id'] }}">⏸</button>
+              <button title="Finalizar" aria-label="Finalizar" data-cmd="finish" data-id="{{ t['id'] }}">✓</button>
             {% elif t['state'] == 'paused' %}
-              <button title="Reanudar" aria-label="Reanudar" onclick='action("resume", {{ t["id"] }})'>▶</button>
-              <button title="Finalizar" aria-label="Finalizar" onclick='action("finish", {{ t["id"] }})'>✓</button>
+              <button title="Reanudar" aria-label="Reanudar" data-cmd="resume" data-id="{{ t['id'] }}">▶</button>
+              <button title="Finalizar" aria-label="Finalizar" data-cmd="finish" data-id="{{ t['id'] }}">✓</button>
             {% else %}
               <span class="small">-</span>
             {% endif %}
@@ -192,3 +192,18 @@
 
 </body>
 </html>
+
+
+  <script>
+    // Delegated handler: buttons inside .actions with data-cmd/data-id will call action(cmd,id)
+    document.addEventListener('click', function(e) {
+      const btn = e.target.closest && e.target.closest('.actions button');
+      if (!btn) return;
+      const cmd = btn.getAttribute('data-cmd');
+      const id = btn.getAttribute('data-id');
+      if (cmd && id) {
+        e.preventDefault();
+        action(cmd, Number(id));
+      }
+    });
+  </script>
