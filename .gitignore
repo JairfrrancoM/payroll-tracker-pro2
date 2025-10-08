@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.env
+
+# Logs and databases
+*.log
+*.sqlite3
+*.db
+*.db.bak*
+
+# VSCode
+.vscode/
+
+# Mac
+.DS_Store
+
+# Byte-compiled
+*.pyc
+
