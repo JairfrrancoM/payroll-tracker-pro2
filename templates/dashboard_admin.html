@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta charset="utf-8">
+  <title>Gestor de Tareas - Control de Tiempos</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    /* keep some inline fallbacks so it's usable even without external CSS */
+    .card { background:#fff;padding:12px;border-radius:6px;margin-bottom:12px }
+    table { width:100%; border-collapse:collapse }
+    th,td{padding:8px;border:1px solid #eee;text-align:left}
+    .small{font-size:0.9em;color:#666}
+  </style>
+</head>
+
+<body>
+  <header>
+    <h2>Bienvenido, {{ user.name }} (Administrador)</h2>
+    <a href="/logout" class="logout">Cerrar sesión</a>
+  </header>
+
+  <div class="card">
+    <h1>Gestor de Tareas</h1>
+
+    <form id="createForm" method="POST" action="/create">
+      <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+      <label>Título</label>
+      <select name="title" required>
+        <option value="Requerimiento">Requerimiento</option>
+        <option value="Nómina">Nómina</option>
+        <option value="Reproceso">Reproceso</option>
+        <option value="Liquidación">Liquidación</option>
+        <option value="OffCycle">OffCycle</option>
+        <option value="Alta">Alta</option>
+        <option value="Contable">Contable</option>
+        <option value="Gasto">Gasto</option>
+      </select>
+
+      <label>Asignar a empleado</label>
+      <select name="employee_id" required>
+        <option value="">-- Seleccionar --</option>
+        {% for e in employees %}
+        <option value="{{ e[0] }}">{{ e[1] }}</option>
+        {% endfor %}
+      </select>
+
+      <label>Cliente</label>
+      <select name="client_id" required>
+        <option value="">-- Seleccionar --</option>
+        {% for c in clients %}
+        <option value="{{ c[0] }}">{{ c[1] }}</option>
+        {% endfor %}
+      </select>
+
+      <div style="margin-top:12px">
+        <button type="submit">➕ Agregar Tarea</button>
+        <a href="/export"><button type="button" class="secondary">📤 Exportar Excel</button></a>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Lista de Tareas</h2>
+    <table id="tasksTable">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Título</th>
+          <th>Descripción</th>
+          <th>Empleado</th>
+          <th>Cliente</th>
+          <th>Estado</th>
+          <th>Tiempo Total</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody id="tbody">
+        {% for t in tasks %}
+        <tr id="task-{{ t['id'] }}" class="{{ t['state'] }}">
+          <td>{{ t['id'] }}</td>
+          <td>{{ t['title'] }}</td>
+          <td class="small">{{ t['description'] }}</td>
+          <td>{{ t['employee'] or '-' }}</td>
+          <td>{{ t['client'] or '-' }}</td>
+          <td><strong>{{ t['state'] }}</strong></td>
+          <td class="total">{{ t['total_time_fmt'] }}</td>
+          <td class="actions">
+            {% if t['state'] == 'pending' %}
+              <button onclick='action("start", {{ t["id"] }})'>▶ Iniciar</button>
+            {% elif t['state'] == 'running' %}
+              <button onclick='action("pause", {{ t["id"] }})'>⏸ Pausar</button>
+              <button onclick='action("finish", {{ t["id"] }})'>✅ Finalizar</button>
+            {% elif t['state'] == 'paused' %}
+              <button onclick='action("resume", {{ t["id"] }})'>▶ Reanudar</button>
+              <button onclick='action("finish", {{ t["id"] }})'>✅ Finalizar</button>
+            {% else %}
+              <span class="small">-</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    async function refresh() {
+      try {
+        const res = await fetch('/tasks');
+        const tasks = await res.json();
+        const tbody = document.getElementById('tbody');
+        tasks.forEach(t => {
+          const row = document.getElementById('task-' + t.id);
+          if (row) {
+            row.className = t.state;
+            row.querySelector('.total').textContent = t.total_time_fmt;
+            row.querySelector('td:nth-child(6)').innerHTML = '<strong>' + t.state + '</strong>';
+          } else {
+            location.reload();
+          }
+        });
+      } catch (e) {
+      } finally {
+        setTimeout(refresh, 1000);
+      }
+    }
+    setTimeout(refresh, 1000);
+  </script>
+
+  <script>
+    async function action(cmd, id) {
+      const token = '{{ session.csrf_token }}';
+      try {
+        const res = await fetch('/' + cmd + '/' + id, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: JSON.stringify({csrf_token: token})
+        });
+        const j = await res.json();
+        // update just that row's values
+        if (j && j.action_html) {
+          const row = document.getElementById('task-' + id);
+          if (row) {
+            // update class/state
+            row.className = j.state || row.className;
+            // replace actions cell
+            const actionsCell = row.querySelector('.actions');
+            if (actionsCell) {
+              actionsCell.innerHTML = j.action_html;
+            }
+            // update total and state cell using returned values
+            if (j.total_time_fmt) {
+              const totalCell = row.querySelector('.total');
+              if (totalCell) totalCell.textContent = j.total_time_fmt;
+            }
+            const stateCell = row.querySelector('td:nth-child(6)');
+            if (stateCell && j.state) stateCell.innerHTML = '<strong>' + j.state + '</strong>';
+          } else {
+            location.reload();
+          }
+        } else {
+          // fallback: reload the row using existing refreshOnce
+          refreshOnce(id);
+        }
+      } catch (e) {
+        console.error(e);
+        alert('Error en la acción');
+      }
+    }
+
+    async function refreshOnce(id) {
+      try {
+        const res = await fetch('/tasks');
+        const tasks = await res.json();
+        const t = tasks.find(x => x.id === id);
+        if (!t) return;
+        const row = document.getElementById('task-' + id);
+        if (!row) return location.reload();
+        row.className = t.state;
+        row.querySelector('.total').textContent = t.total_time_fmt;
+        row.querySelector('td:nth-child(6)').innerHTML = '<strong>' + t.state + '</strong>';
+        // replace actions cell HTML by requesting a small rendered snippet would be ideal; for now reload row
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  </script>
+
+</body>
+</html>

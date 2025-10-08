@@ -1,1 +1,22 @@
-<!doctype html><html lang='es'><head><meta charset='utf-8'><title>Payroll Tracker</title></head><body><nav><a href='/'>Inicio</a> | <a href='/logout'>Salir</a></nav>{% block content %}{% endblock %}</body></html>
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Payroll Tracker</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <nav class="navbar">
+    <h2>Payroll Tracker</h2>
+    {% if session.user_id %}
+    <div class="user-info">
+      <span>{{ session.user_name }}</span>
+      <a href="{{ url_for('logout') }}">Salir</a>
+    </div>
+    {% endif %}
+  </nav>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

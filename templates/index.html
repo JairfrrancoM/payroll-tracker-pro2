@@ -1,49 +1,38 @@
-{% extends 'layout.html' %}
+{% extends "layout.html" %}
 {% block content %}
-  <h1>Gestor de Tareas</h1>
-  <p>Usuario: {{ user.name }} ({{ user.role }})</p>
-  {% if user.role=='admin' %}
-  <h3>Crear tarea</h3>
-  <form method="post" action="/create">
-    <label>Título</label>
-    <input name="title" required>
-    <label>Empleado</label>
+<div class="dashboard">
+  <h2>Bienvenido, {{ user }}</h2>
+  <form method="POST" action="{{ url_for('create') }}">
     <select name="employee_id">
       {% for e in employees %}
-      <option value="{{ e.id }}">{{ e.name }}</option>
+      <option value="{{ e[0] }}">{{ e[1] }}</option>
       {% endfor %}
     </select>
-    <label>Cliente</label>
     <select name="client_id">
       {% for c in clients %}
-      <option value="{{ c.id }}">{{ c.name }}</option>
+      <option value="{{ c[0] }}">{{ c[1] }}</option>
       {% endfor %}
     </select>
-    <button type="submit">Agregar</button>
+    <input type="text" name="description" placeholder="Descripción" required>
+    <button type="submit">Crear tarea</button>
   </form>
-  <a href="/export">Exportar Excel</a>
-  {% endif %}
 
-  <h3>Lista de tareas</h3>
-  <table border="1" cellpadding="6">
-    <tr><th>ID</th><th>Título</th><th>Empleado</th><th>Cliente</th><th>Estado</th><th>Total</th><th>Acciones</th></tr>
+  <table>
+    <tr><th>ID</th><th>Empleado</th><th>Cliente</th><th>Descripción</th><th>Estado</th><th>Acción</th></tr>
     {% for t in tasks %}
     <tr>
-      <td>{{ t.id }}</td>
-      <td>{{ t.title }}</td>
-      <td>{{ t.employee }}</td>
-      <td>{{ t.client }}</td>
-      <td>{{ t.state }}</td>
-      <td>{{ t.total_time_fmt }}</td>
+      <td>{{ t[0] }}</td>
+      <td>{{ t[1] }}</td>
+      <td>{{ t[2] }}</td>
+      <td>{{ t[3] }}</td>
+      <td>{{ t[4] }}</td>
       <td>
-        {% if t.state!='finished' %}
-        <form style="display:inline" method="post" action="/start/{{ t.id }}"><button>▶</button></form>
-        <form style="display:inline" method="post" action="/pause/{{ t.id }}"><button>⏸</button></form>
-        <form style="display:inline" method="post" action="/resume/{{ t.id }}"><button>▶R</button></form>
-        <form style="display:inline" method="post" action="/finish/{{ t.id }}"><button>✅</button></form>
+        {% if t[4] != 'Finalizada' %}
+        <a href="{{ url_for('resume', task_id=t[0]) }}">Finalizar</a>
         {% endif %}
       </td>
     </tr>
     {% endfor %}
   </table>
+</div>
 {% endblock %}

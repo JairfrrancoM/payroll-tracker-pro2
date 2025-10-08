@@ -1,0 +1,13 @@
+{% macro actions_for(task) -%}
+  {%- if task['state'] == 'pending' -%}
+    <button onclick='action("start", {{ task["id"] }})'>▶ Iniciar</button>
+  {%- elif task['state'] == 'running' -%}
+    <button onclick='action("pause", {{ task["id"] }})'>⏸ Pausar</button>
+    <button onclick='action("finish", {{ task["id"] }})'>✅ Finalizar</button>
+  {%- elif task['state'] == 'paused' -%}
+    <button onclick='action("resume", {{ task["id"] }})'>▶ Reanudar</button>
+    <button onclick='action("finish", {{ task["id"] }})'>✅ Finalizar</button>
+  {%- else -%}
+    <span class="small">-</span>
+  {%- endif -%}
+{%- endmacro %}

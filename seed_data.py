@@ -1,21 +1,44 @@
-from database import init_db, insert_employee, insert_client, insert_user
+from database import init_db, insert_user, insert_employee, insert_client
+from werkzeug.security import generate_password_hash
 
-# Inicializar DB y datos de prueba
+# Inicializa la base de datos
 init_db()
+print("✅ Base de datos inicializada.")
 
-# Empleados
-for name in ['Mateo', 'Sebastian', 'Jair']:
-    insert_employee(name)
+# Inserta usuarios base
+users = [
+    ("Mateo", "mateo@empresa.com", "123456", "admin"),
+    ("Sebastian", "sebastian@empresa.com", "123456", "admin"),
+    ("Jair", "jairfrranco@gmail.com", "123456", "admin"),
+    ("Gestor", "gestor@empresa.com", "123456", "admin"),
+    ("Prueba", "prueba@empresa.com", "123456", "empleado"),
+]
 
-# Clientes
-for name in ['WAWANDCO', 'PAYNEXT', 'CS3 SAS']:
-    insert_client(name)
+for name, email, password, role in users:
+    hashed = generate_password_hash(password)
+    insert_user(name, email, hashed, role)
 
-# Usuarios (admins + employees)
-insert_user(name='GESTOR', email='jairfrranco@gmail.com', password_plain='123456', role='admin')
-insert_user(name='Jair', email='jair@example.com', password_plain='123456', role='admin')
-insert_user(name='Admin', email='admin@example.com', password_plain='123456', role='admin')
-insert_user(name='Mateo', email='mateo@example.com', password_plain='123456', role='employee')
-insert_user(name='Sebastian', email='sebastian@example.com', password_plain='123456', role='employee')
+print("✅ Usuarios creados con éxito.")
 
-print('✅ Base de datos inicializada con empleados, clientes y usuarios de prueba.')
+# Inserta empleados de ejemplo
+employees = [
+    ("Juan Pérez", "Desarrollador", 2500000),
+    ("Ana Gómez", "Diseñadora", 2300000),
+]
+
+for name, position, salary in employees:
+    insert_employee(name, position, salary)
+
+print("✅ Empleados insertados.")
+
+# Inserta clientes de ejemplo
+clients = [
+    ("Cliente A", "clientea@correo.com"),
+    ("Cliente B", "clienteb@correo.com"),
+]
+
+for name, email in clients:
+    insert_client(name, email)
+
+print("✅ Clientes insertados.")
+print("🎉 Base de datos inicializada con usuarios, empleados y clientes.")
