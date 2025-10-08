@@ -91,3 +91,13 @@ th, td {
 h3 {
   text-align: center;
 }
+
+/* Row colors by task state */
+tr.running { background: #ffdddd; } /* light red */
+tr.running td { color: #8b0000; }
+
+tr.paused { background: #e0f7ff; } /* sky blue */
+tr.paused td { color: #034f84; }
+
+tr.finished { background: #fff8cc; } /* light yellow */
+tr.finished td { color: #8a6d00; }
