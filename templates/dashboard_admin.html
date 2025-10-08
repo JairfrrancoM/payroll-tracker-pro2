@@ -87,13 +87,13 @@
           <td class="total">{{ t['total_time_fmt'] }}</td>
           <td class="actions">
             {% if t['state'] == 'pending' %}
-              <button onclick='action("start", {{ t["id"] }})'>▶ Iniciar</button>
+              <button title="Iniciar" aria-label="Iniciar" onclick='action("start", {{ t["id"] }})'>▶</button>
             {% elif t['state'] == 'running' %}
-              <button onclick='action("pause", {{ t["id"] }})'>⏸ Pausar</button>
-              <button onclick='action("finish", {{ t["id"] }})'>✅ Finalizar</button>
+              <button title="Pausar" aria-label="Pausar" onclick='action("pause", {{ t["id"] }})'>⏸</button>
+              <button title="Finalizar" aria-label="Finalizar" onclick='action("finish", {{ t["id"] }})'>✓</button>
             {% elif t['state'] == 'paused' %}
-              <button onclick='action("resume", {{ t["id"] }})'>▶ Reanudar</button>
-              <button onclick='action("finish", {{ t["id"] }})'>✅ Finalizar</button>
+              <button title="Reanudar" aria-label="Reanudar" onclick='action("resume", {{ t["id"] }})'>▶</button>
+              <button title="Finalizar" aria-label="Finalizar" onclick='action("finish", {{ t["id"] }})'>✓</button>
             {% else %}
               <span class="small">-</span>
             {% endif %}

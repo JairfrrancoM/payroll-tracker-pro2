@@ -102,23 +102,31 @@ tr.paused td { color: #034f84; }
 tr.finished { background: #e6ffea; } /* light green */
 tr.finished td { color: #1f7a1f; }
 
-/* Compact action buttons inside the tasks table */
+/* Square action buttons inside the tasks table (icon-only) */
 .actions button {
-  display: inline-block;
-  padding: 4px 8px; /* smaller padding */
-  font-size: 0.85rem; /* smaller font */
-  border-radius: 4px;
-  margin: 0 4px 2px 0;
-  min-width: 60px; /* avoid too narrow */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0; /* no extra padding so buttons stay square */
+  font-size: 0.95rem; /* sized for glyphs */
+  border-radius: 6px; /* small rounding but still compact */
+  margin: 0 6px 0 0;
+  min-width: 34px;
+  line-height: 1;
+  cursor: pointer;
+  border: none;
 }
 
 .actions button:first-child { margin-left: 0 }
 
-.actions button[onclick*="start"] { background: #2d9cdb; color: #fff; border: none }
-.actions button[onclick*="pause"] { background: #f6c23e; color: #000; border: none }
-.actions button[onclick*="resume"] { background: #2d9cdb; color: #fff; border: none }
-.actions button[onclick*="finish"] { background: #28a745; color: #fff; border: none }
+/* explicit colors per action type (keep contrast) */
+.actions button[onclick*="start"] { background: #2d9cdb; color: #fff }
+.actions button[onclick*="pause"] { background: #f6c23e; color: #000 }
+.actions button[onclick*="resume"] { background: #2d9cdb; color: #fff }
+.actions button[onclick*="finish"] { background: #28a745; color: #fff }
 
-.actions button:hover { opacity: 0.95; transform: translateY(-1px); }
+.actions button:hover { transform: translateY(-1px); opacity: 0.95 }
 
 .actions .small { font-size: 0.8rem }
