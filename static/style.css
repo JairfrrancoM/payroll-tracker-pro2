@@ -119,13 +119,14 @@ tr.finished td { color: #1f7a1f; }
   border: none;
 }
 
-.actions button:first-child { margin-left: 0 }
 
-/* explicit colors per action type (keep contrast) */
-.actions button[onclick*="start"] { background: #2d9cdb; color: #fff }
-.actions button[onclick*="pause"] { background: #f6c23e; color: #000 }
-.actions button[onclick*="resume"] { background: #2d9cdb; color: #fff }
-.actions button[onclick*="finish"] { background: #28a745; color: #fff }
+.actions { display: inline-flex; gap: 8px; align-items: center }
+
+/* explicit colors per action type (start=green, pause=blue, finish=red) */
+.actions button[onclick*="start"] { background: #28a745; color: #fff } /* green */
+.actions button[onclick*="pause"] { background: #2d9cdb; color: #fff } /* blue */
+.actions button[onclick*="resume"] { background: #28a745; color: #fff } /* resume uses green */
+.actions button[onclick*="finish"] { background: #e53935; color: #fff } /* red */
 
 .actions button:hover { transform: translateY(-1px); opacity: 0.95 }
 
