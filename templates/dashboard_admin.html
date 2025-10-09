@@ -22,11 +22,11 @@
 
   <div class="card">
     <h1>Gestor de Tareas</h1>
-
     <form id="createForm" method="POST" action="/create">
       <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-      <label>Título</label>
-      <select name="title" required>
+      <div class="form-row">
+        <label>Título</label>
+        <select name="title" required>
         <option value="Requerimiento">Requerimiento</option>
         <option value="Nómina">Nómina</option>
         <option value="Reproceso">Reproceso</option>
@@ -36,26 +36,31 @@
         <option value="Contable">Contable</option>
         <option value="Gasto">Gasto</option>
       </select>
+        </select>
 
-      <label>Asignar a empleado</label>
-      <select name="employee_id" required>
-        <option value="">-- Seleccionar --</option>
-        {% for e in employees %}
-        <option value="{{ e[0] }}">{{ e[1] }}</option>
-        {% endfor %}
-      </select>
+        <label>Asignar a empleado</label>
+        <select name="employee_id" required>
+          <option value="">-- Seleccionar --</option>
+          {% for e in employees %}
+          <option value="{{ e[0] }}">{{ e[1] }}</option>
+          {% endfor %}
+        </select>
 
-      <label>Cliente</label>
-      <select name="client_id" required>
-        <option value="">-- Seleccionar --</option>
-        {% for c in clients %}
-        <option value="{{ c[0] }}">{{ c[1] }}</option>
-        {% endfor %}
-      </select>
+        <label>Cliente</label>
+        <select name="client_id" required>
+          <option value="">-- Seleccionar --</option>
+          {% for c in clients %}
+          <option value="{{ c[0] }}">{{ c[1] }}</option>
+          {% endfor %}
+        </select>
 
-      <div style="margin-top:12px">
-        <button type="submit">➕ Agregar Tarea</button>
-        <a href="/export"><button type="button" class="btn-green">📤 Exportar Excel</button></a>
+        <label>Vencimiento</label>
+        <input type="date" name="vencimiento" id="vencimiento" />
+      </div>
+
+      <div class="form-actions">
+        <button type="submit" class="big-btn big-btn-blue">➕ Agregar Tarea</button>
+        <a href="/export" class="big-btn big-btn-green">📤 Exportar Excel</a>
       </div>
     </form>
   </div>
@@ -67,11 +72,13 @@
         <tr>
           <th>ID</th>
           <th>Título</th>
-          <th>Descripción</th>
+          <th>Vencimiento</th>
           <th>Empleado</th>
           <th>Cliente</th>
           <th>Estado</th>
           <th>Tiempo Total</th>
+          <th>Tiempo Efectivo</th>
+          <th>Tiempo en GUN</th>
           <th>Acciones</th>
         </tr>
       </thead>
@@ -80,11 +87,23 @@
         <tr id="task-{{ t['id'] }}" class="{{ t['state'] }}">
           <td>{{ t['id'] }}</td>
           <td>{{ t['title'] }}</td>
-          <td class="small">{{ t['description'] }}</td>
+          <td class="due-col">
+            {% if t.get('due_date') %}
+              {%- set parts = t.get('due_date').split('-') -%}
+              <div class="due-text">{{ parts[2] }}/{{ parts[1] }}/{{ parts[0] }}</div>
+            {% else %}
+              <div class="due-text">-</div>
+            {% endif %}
+            {% if t['state'] in ['pending','running','paused'] %}
+              <button class="venc-btn" data-id="{{ t['id'] }}">Vencimiento</button>
+            {% endif %}
+          </td>
           <td>{{ t['employee'] or '-' }}</td>
           <td>{{ t['client'] or '-' }}</td>
           <td><strong>{{ t['state'] }}</strong></td>
-          <td class="total">{{ t['total_time_fmt'] }}</td>
+          <td class="total total-total">{{ t['total_time_fmt'] }}</td>
+          <td class="total total-effective">{{ t['effective_time_fmt'] }}</td>
+          <td class="total total-gun">{{ t['gun_time_fmt'] }}</td>
           <td class="actions">
             {% if t['state'] == 'pending' %}
               <button title="Iniciar" aria-label="Iniciar" data-cmd="start" data-id="{{ t['id'] }}">▶</button>
@@ -114,8 +133,15 @@
           const row = document.getElementById('task-' + t.id);
           if (row) {
             row.className = t.state;
-            row.querySelector('.total').textContent = t.total_time_fmt;
-            row.querySelector('td:nth-child(6)').innerHTML = '<strong>' + t.state + '</strong>';
+            const totalCell = row.querySelector('.total-total');
+            const effCell = row.querySelector('.total-effective');
+            const gunCell = row.querySelector('.total-gun');
+            if (totalCell) totalCell.textContent = t.total_time_fmt;
+            if (effCell) effCell.textContent = t.effective_time_fmt;
+            if (gunCell) gunCell.textContent = t.gun_time_fmt;
+            // state is in the 6th column header (ID, Título, Vencimiento, Empleado, Cliente, Estado,...)
+            const stateCell = row.querySelector('td:nth-child(6)');
+            if (stateCell) stateCell.innerHTML = '<strong>' + t.state + '</strong>';
           } else {
             location.reload();
           }
@@ -153,10 +179,12 @@
               actionsCell.innerHTML = j.action_html;
             }
             // update total and state cell using returned values
-            if (j.total_time_fmt) {
-              const totalCell = row.querySelector('.total');
-              if (totalCell) totalCell.textContent = j.total_time_fmt;
-            }
+            const totalCell = row.querySelector('.total-total');
+            const effCell = row.querySelector('.total-effective');
+            const gunCell = row.querySelector('.total-gun');
+            if (j.total_time_fmt && totalCell) totalCell.textContent = j.total_time_fmt;
+            if (j.effective_time_fmt && effCell) effCell.textContent = j.effective_time_fmt;
+            if (j.gun_time_fmt && gunCell) gunCell.textContent = j.gun_time_fmt;
             const stateCell = row.querySelector('td:nth-child(6)');
             if (stateCell && j.state) stateCell.innerHTML = '<strong>' + j.state + '</strong>';
           } else {
@@ -181,7 +209,12 @@
         const row = document.getElementById('task-' + id);
         if (!row) return location.reload();
         row.className = t.state;
-        row.querySelector('.total').textContent = t.total_time_fmt;
+        const totalCell = row.querySelector('.total-total');
+        const effCell = row.querySelector('.total-effective');
+        const gunCell = row.querySelector('.total-gun');
+        if (totalCell) totalCell.textContent = t.total_time_fmt;
+        if (effCell) effCell.textContent = t.effective_time_fmt;
+        if (gunCell) gunCell.textContent = t.gun_time_fmt;
         row.querySelector('td:nth-child(6)').innerHTML = '<strong>' + t.state + '</strong>';
         // replace actions cell HTML by requesting a small rendered snippet would be ideal; for now reload row
       } catch (e) {
@@ -207,3 +240,67 @@
       }
     });
   </script>
+
+  <script>
+    // funcionalidad del botón vencimiento: abre datepicker y guarda en DB
+    (function(){
+      const hidden = document.createElement('input');
+      hidden.type = 'date';
+      hidden.style.position = 'absolute'; hidden.style.left = '-9999px';
+      document.body.appendChild(hidden);
+
+      document.addEventListener('click', function(e){
+        const btn = e.target.closest && e.target.closest('.venc-btn');
+        if (!btn) return;
+        const id = btn.getAttribute('data-id');
+        // prefill hidden with current displayed date if any
+        const textEl = btn.parentElement.querySelector('.due-text');
+        if (textEl && textEl.textContent && textEl.textContent !== '-') {
+          const parts = textEl.textContent.split('/');
+          if (parts.length === 3) hidden.value = `${parts[2]}-${parts[1]}-${parts[0]}`;
+        } else { hidden.value = '' }
+
+        hidden.focus(); hidden.click();
+
+        const handler = async function(){
+          const val = hidden.value; // yyyy-mm-dd or ''
+          try {
+            const token = '{{ session.csrf_token }}';
+            const res = await fetch('/update_due/' + id, {
+              method: 'POST',
+              headers: { 'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest' },
+              body: JSON.stringify({ due_date: val, csrf_token: token })
+            });
+            if (res.ok) {
+              const j = await res.json();
+              const cell = document.querySelector('#task-' + id + ' .due-text');
+              if (cell) {
+                if (j.due_date) {
+                  const p = j.due_date.split('-');
+                  cell.textContent = `${p[2]}/${p[1]}/${p[0]}`;
+                } else {
+                  cell.textContent = '-';
+                }
+              }
+              // show toast
+              showToast('Vencimiento guardado');
+            } else {
+              alert('Error al guardar vencimiento');
+            }
+          } catch(err) { console.error(err); alert('Error en la petición') }
+          hidden.removeEventListener('change', handler);
+        };
+        hidden.addEventListener('change', handler);
+      });
+    })();
+  </script>
+
+      <div class="toast" id="toast"></div>
+      <script>
+        function showToast(msg){
+          const t = document.getElementById('toast');
+          if (!t) return;
+          t.textContent = msg; t.style.display='block';
+          setTimeout(()=>{ t.style.display='none'; }, 2200);
+        }
+      </script>

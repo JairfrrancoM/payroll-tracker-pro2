@@ -58,9 +58,9 @@ button:hover {
 }
 
 header {
-  background: #3a86ff;
+  background: #3388ff;
   color: white;
-  padding: 15px;
+  padding: 14px 20px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -102,6 +102,25 @@ tr.paused td { color: #034f84; }
 tr.finished { background: #e6ffea; } /* light green */
 tr.finished td { color: #1f7a1f; }
 
+/* Form inline and big buttons */
+.form-row { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+.form-row label { font-weight:600; margin-right:6px }
+.form-actions { margin-top:12px; display:flex; gap:10px }
+.big-btn { display:inline-block; width:100%; text-align:center; padding:10px 12px; border-radius:6px; color:#fff; text-decoration:none }
+.big-btn-blue { background:#3388ff }
+.big-btn-green { background:#28a745 }
+.big-btn-blue:hover { background:#2a6fd6 }
+.big-btn-green:hover { background:#218838 }
+
+/* Vencimiento column */
+.due-col { display:flex; gap:10px; align-items:center }
+.due-text { font-weight:600; color:#2f7a2f }
+.due-col .venc-btn { padding:6px 18px; border-radius:6px; border:none; color:#fff; cursor:pointer }
+tr.running .due-col .venc-btn { background:#28a745 }
+tr.paused .due-col .venc-btn { background:#2d9cdb }
+tr.finished .due-col .venc-btn { background:#1f7a1f }
+tr.pending .due-col .venc-btn { background:#6c757d }
+
 /* Square action buttons inside the tasks table (icon-only) */
 .actions button {
   display: inline-flex;
@@ -131,3 +150,25 @@ tr.finished td { color: #1f7a1f; }
 .actions button:hover { transform: translateY(-1px); opacity: 0.95 }
 
 .actions .small { font-size: 0.8rem }
+
+/* Vencimiento button in table rows */
+.venc-btn {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: none;
+  color: #fff;
+  cursor: pointer;
+}
+
+/* color by row state */
+tr.running .venc-btn { background: #e74c3c }
+tr.paused .venc-btn { background: #2d9cdb }
+tr.finished .venc-btn { background: #28a745 }
+tr.pending .venc-btn { background: #6c757d }
+
+.venc-btn:hover { opacity: 0.95 }
+
+/* simple toast */
+.toast {
+  position: fixed; right: 20px; bottom: 20px; background: rgba(0,0,0,0.8); color:#fff; padding:10px 14px; border-radius:8px; display:none; z-index:1000;
+}

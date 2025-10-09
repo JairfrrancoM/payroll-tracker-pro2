@@ -17,8 +17,8 @@ def login_with_csrf(client):
 def test_start_ajax():
     client = app.test_client()
     login_with_csrf(client)
-    # create a task normal way
-    client.post('/create', data={'title':'AJAX Test','employee_id':'1','client_id':'1','description':'x','csrf_token':'testtoken'})
+    # create a task normal way (include vencimiento)
+    client.post('/create', data={'title':'AJAX Test','employee_id':'1','client_id':'1','description':'x','vencimiento':'2025-12-31','csrf_token':'testtoken'})
     rv = client.get('/tasks')
     tasks = rv.get_json()
     tid = next(t['id'] for t in tasks if t['title']=='AJAX Test')

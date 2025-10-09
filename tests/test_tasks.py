@@ -24,7 +24,7 @@ def test_create_and_flow():
     login_as_admin(client)
 
     # create task
-    rv = client.post('/create', data={'title': 'Test', 'employee_id': '1', 'client_id': '1', 'description': 'desc', 'csrf_token': 'testtoken'})
+    rv = client.post('/create', data={'title': 'Test', 'employee_id': '1', 'client_id': '1', 'description': 'desc', 'vencimiento':'2025-12-31', 'csrf_token': 'testtoken'})
     assert rv.status_code in (302, 200)
 
     # list tasks

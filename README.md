@@ -41,3 +41,57 @@ pytest -q
 Notas
 - Endpoints de control de tareas (`/create`, `/start/<id>`, `/pause/<id>`, `/resume/<id>`, `/finish/<id>`) están restringidos a usuarios con rol `admin`.
 - `export` genera un Excel con las tareas.
+
+Arranque y detención (rápido)
+
+- Ejecutar en primer plano (útil para desarrollo):
+
+```bash
+python3 app.py
+```
+
+- Ejecutar reseteando la base de datos y seed (ATENCIÓN: esto eliminará/reescribirá datos):
+
+```bash
+python3 run_all.py
+```
+
+- Ejecutar en background (nohup / disown):
+
+```bash
+nohup python3 app.py > app.log 2>&1 &
+```
+
+- Detener la app (en la terminal donde corre): presionar Ctrl+C
+
+- Detener desde otra terminal (buscar pid y matar):
+
+```bash
+ps aux | grep app.py
+kill <PID>
+# o usar pkill -f 'python3 app.py'
+```
+
+Advertencia: `run_all.py` borra la base de datos actual y crea una nueva semilla. No lo ejecutes en entornos con datos importantes.
+
+✅ OPCIÓN 1 — Cerrar el proceso anterior (recomendado)
+
+Ejecuta esto en la terminal:
+
+lsof -i :5000
+
+
+Eso te mostrará algo como:
+
+python3   12345   jair   3u  IPv4  ...
+
+
+Luego mata el proceso con:
+
+kill -9 12345
+
+
+(Sustituye 12345 por el número de PID que te muestre el comando anterior.)
+  
+  Para hacer commit
+git add . && git commit -m "Actualización completa del sistema: login, usuarios iniciales, mejoras en flujo y correcciones" && git push origin main

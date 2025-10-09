@@ -69,7 +69,7 @@ def init_db():
         # ignore if DB file doesn't exist yet
         pass
 
-    # Ensure columns for migrations: accumulated_seconds and last_change
+    # Ensure columns for migrations: accumulated_seconds, last_change, effective_seconds, gun_seconds, pause_time, due_date
     try:
         c.execute("PRAGMA table_info(tasks)")
         cols = [r[1] for r in c.fetchall()]
@@ -77,6 +77,14 @@ def init_db():
             c.execute("ALTER TABLE tasks ADD COLUMN accumulated_seconds INTEGER DEFAULT 0")
         if 'last_change' not in cols:
             c.execute("ALTER TABLE tasks ADD COLUMN last_change TEXT")
+        if 'effective_seconds' not in cols:
+            c.execute("ALTER TABLE tasks ADD COLUMN effective_seconds INTEGER DEFAULT 0")
+        if 'gun_seconds' not in cols:
+            c.execute("ALTER TABLE tasks ADD COLUMN gun_seconds INTEGER DEFAULT 0")
+        if 'pause_time' not in cols:
+            c.execute("ALTER TABLE tasks ADD COLUMN pause_time TEXT")
+        if 'due_date' not in cols:
+            c.execute("ALTER TABLE tasks ADD COLUMN due_date TEXT")
         conn.commit()
     except Exception:
         # if tasks doesn't exist yet or other issue, ignore — table was just created above
@@ -111,11 +119,13 @@ def insert_client(name, email):
     conn.close()
 
 
-def create_task(title, description, employee_id, client_id):
+def create_task(title, description, employee_id, client_id, due_date=None):
     conn = get_connection()
     c = conn.cursor()
-    c.execute("INSERT INTO tasks (title, description, employee_id, client_id, status) VALUES (?, ?, ?, ?, 'pending')",
-              (title, description, employee_id or None, client_id or None))
+    c.execute(
+        "INSERT INTO tasks (title, description, employee_id, client_id, due_date, status, effective_seconds, gun_seconds) VALUES (?, ?, ?, ?, ?, 'pending', 0, 0)",
+        (title, description, employee_id or None, client_id or None, due_date or None)
+    )
     conn.commit()
     task_id = c.lastrowid
     conn.close()
@@ -142,10 +152,12 @@ def update_task_field(task_id, field, value):
 def list_tasks_detailed():
     """Return tasks as list of dicts with computed times and human-friendly fields"""
     import datetime
+    now = datetime.datetime.now(datetime.timezone.utc)
     conn = get_connection()
     c = conn.cursor()
     c.execute("""
         SELECT t.id, t.title, t.description, t.status, t.start_time, t.end_time, t.accumulated_seconds,
+               t.effective_seconds, t.gun_seconds, t.pause_time, t.due_date,
                e.name AS employee, c.name AS client
         FROM tasks t
         LEFT JOIN employees e ON t.employee_id = e.id
@@ -157,13 +169,31 @@ def list_tasks_detailed():
 
     out = []
     for r in rows:
-        tid, title, desc, status, start_time, end_time, acc_sec, emp, cli = r
-        total = acc_sec or 0
-        # if running, add (now - start_time)
+        (tid, title, desc, status, start_time, end_time, acc_sec,
+         eff_sec, gun_sec, pause_time, due_date, emp, cli) = r
+
+        # base values
+        eff = eff_sec or 0
+        gun = gun_sec or 0
+        total = eff + gun
+
+        # if currently running, add live running time to effective and total
         if status == 'running' and start_time:
             try:
                 st = datetime.datetime.fromisoformat(start_time)
-                total += int((datetime.datetime.utcnow() - st).total_seconds())
+                live = int((now - st).total_seconds())
+                eff += live
+                total += live
+            except Exception:
+                pass
+
+        # if currently paused, add live paused time to gun and total so total doesn't stop
+        if status == 'paused' and pause_time:
+            try:
+                pt = datetime.datetime.fromisoformat(pause_time)
+                live_pause = int((now - pt).total_seconds())
+                gun += live_pause
+                total += live_pause
             except Exception:
                 pass
 
@@ -180,8 +210,13 @@ def list_tasks_detailed():
             'state': status,
             'employee': emp,
             'client': cli,
+            'due_date': due_date,
             'total_seconds': total,
-            'total_time_fmt': fmt(total)
+            'total_time_fmt': fmt(total),
+            'effective_seconds': eff,
+            'effective_time_fmt': fmt(eff),
+            'gun_seconds': gun,
+            'gun_time_fmt': fmt(gun)
         })
 
     return out

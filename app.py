@@ -102,8 +102,13 @@ def create():
     employee_id = request.form.get('employee_id')
     client_id = request.form.get('client_id')
     description = request.form.get('description', '')
+    due_date = request.form.get('vencimiento') or request.form.get('due_date')
 
-    create_task(title, description, employee_id if employee_id else None, client_id if client_id else None)
+    # validations: title, employee and vencimiento required server-side
+    if not title or not employee_id or not due_date:
+        return ("Missing required fields", 400)
+
+    create_task(title, description, employee_id if employee_id else None, client_id if client_id else None, due_date)
     if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
         return jsonify({'status':'created'})
     return redirect(url_for('dashboard_admin'))
@@ -128,8 +133,10 @@ def start(task_id):
     if not t:
         return ("Not found", 404)
     # set start_time to now (ISO) and status running
-    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    update_task_field(task_id, 'start_time', now)
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    # clear pause_time and set start_time
+    update_task_field(task_id, 'start_time', now_iso)
+    update_task_field(task_id, 'pause_time', None)
     update_task_field(task_id, 'status', 'running')
     if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
         # render actions HTML for this task so frontend can replace cell in-place
@@ -137,7 +144,7 @@ def start(task_id):
         task_dict = list_tasks_detailed()
         task_obj = next((x for x in task_dict if x['id'] == task_id), None)
         action_html = render_template('_render_actions.html', task=task_obj)
-        return jsonify({'status':'running','id':task_id, 'action_html': action_html, 'total_time_fmt': task_obj.get('total_time_fmt'), 'state': task_obj.get('state')})
+        return jsonify({'status':'running','id':task_id, 'action_html': action_html, 'total_time_fmt': task_obj.get('total_time_fmt'), 'effective_time_fmt': task_obj.get('effective_time_fmt'), 'gun_time_fmt': task_obj.get('gun_time_fmt'), 'state': task_obj.get('state')})
     return redirect(url_for('dashboard_admin'))
 
 
@@ -162,24 +169,31 @@ def pause(task_id):
     # safer: query by id again
     conn = get_connection()
     c = conn.cursor()
-    c.execute("SELECT start_time, accumulated_seconds FROM tasks WHERE id = ?", (task_id,))
+    # accumulate running time into effective_seconds and clear start_time
+    c.execute("SELECT start_time, effective_seconds, gun_seconds FROM tasks WHERE id = ?", (task_id,))
     row = c.fetchone()
-    if row and row[0]:
-        try:
-            st = datetime.datetime.fromisoformat(row[0])
-            diff = int((datetime.datetime.now(datetime.timezone.utc) - st).total_seconds())
-            acc = (row[1] or 0) + diff
-            c.execute("UPDATE tasks SET accumulated_seconds = ?, start_time = NULL, status = 'paused' WHERE id = ?",
-                      (acc, task_id))
-            conn.commit()
-        except Exception:
-            pass
+    if row:
+        start_time, eff_sec, gun_sec = row
+        eff_sec = eff_sec or 0
+        gun_sec = gun_sec or 0
+        if start_time:
+            try:
+                st = datetime.datetime.fromisoformat(start_time)
+                diff = int((datetime.datetime.now(datetime.timezone.utc) - st).total_seconds())
+                eff_sec += diff
+            except Exception:
+                pass
+        # set pause_time now so we can track live paused seconds for gun if needed
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        c.execute("UPDATE tasks SET effective_seconds = ?, start_time = NULL, pause_time = ?, status = 'paused' WHERE id = ?",
+                  (eff_sec, now_iso, task_id))
+        conn.commit()
     conn.close()
     if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
         task_dict = list_tasks_detailed()
         task_obj = next((x for x in task_dict if x['id'] == task_id), None)
         action_html = render_template('_render_actions.html', task=task_obj)
-        return jsonify({'status':'paused','id':task_id, 'action_html': action_html, 'total_time_fmt': task_obj.get('total_time_fmt'), 'state': task_obj.get('state')})
+        return jsonify({'status':'paused','id':task_id, 'action_html': action_html, 'total_time_fmt': task_obj.get('total_time_fmt'), 'effective_time_fmt': task_obj.get('effective_time_fmt'), 'gun_time_fmt': task_obj.get('gun_time_fmt'), 'state': task_obj.get('state')})
     return redirect(url_for('dashboard_admin'))
 
 
@@ -199,14 +213,32 @@ def resume(task_id):
     t = get_task(task_id)
     if not t:
         return ("Not found", 404)
-    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    update_task_field(task_id, 'start_time', now)
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    # when resuming, if there was a pause_time, accumulate paused interval into gun_seconds
+    conn = get_connection()
+    c = conn.cursor()
+    c.execute("SELECT pause_time, gun_seconds FROM tasks WHERE id = ?", (task_id,))
+    row = c.fetchone()
+    if row:
+        pause_time, gun_sec = row
+        gun_sec = gun_sec or 0
+        if pause_time:
+            try:
+                pt = datetime.datetime.fromisoformat(pause_time)
+                diff = int((datetime.datetime.now(datetime.timezone.utc) - pt).total_seconds())
+                gun_sec += diff
+            except Exception:
+                pass
+    # clear pause_time and set start_time
+    update_task_field(task_id, 'pause_time', None)
+    update_task_field(task_id, 'start_time', now_iso)
+    update_task_field(task_id, 'gun_seconds', gun_sec)
     update_task_field(task_id, 'status', 'running')
     if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
         task_dict = list_tasks_detailed()
         task_obj = next((x for x in task_dict if x['id'] == task_id), None)
         action_html = render_template('_render_actions.html', task=task_obj)
-        return jsonify({'status':'running','id':task_id, 'action_html': action_html, 'total_time_fmt': task_obj.get('total_time_fmt'), 'state': task_obj.get('state')})
+        return jsonify({'status':'running','id':task_id, 'action_html': action_html, 'total_time_fmt': task_obj.get('total_time_fmt'), 'effective_time_fmt': task_obj.get('effective_time_fmt'), 'gun_time_fmt': task_obj.get('gun_time_fmt'), 'state': task_obj.get('state')})
     return redirect(url_for('dashboard_admin'))
 
 
@@ -226,20 +258,23 @@ def finish(task_id):
     # if running, first pause to accumulate
     conn = get_connection()
     c = conn.cursor()
-    c.execute("SELECT start_time, accumulated_seconds FROM tasks WHERE id = ?", (task_id,))
+    # if running, accumulate running time into effective_seconds
+    c.execute("SELECT start_time, effective_seconds, gun_seconds FROM tasks WHERE id = ?", (task_id,))
     row = c.fetchone()
-    if row and row[0]:
-        try:
-            st = datetime.datetime.fromisoformat(row[0])
-            diff = int((datetime.datetime.now(datetime.timezone.utc) - st).total_seconds())
-            acc = (row[1] or 0) + diff
-            c.execute("UPDATE tasks SET accumulated_seconds = ?, start_time = NULL, end_time = ?, status = 'finished' WHERE id = ?",
-                      (acc, datetime.datetime.now(datetime.timezone.utc).isoformat(), task_id))
-            conn.commit()
-        except Exception:
-            pass
-    else:
-        c.execute("UPDATE tasks SET status = 'finished', end_time = ? WHERE id = ?", (datetime.datetime.now(datetime.timezone.utc).isoformat(), task_id))
+    if row:
+        start_time, eff_sec, gun_sec = row
+        eff_sec = eff_sec or 0
+        gun_sec = gun_sec or 0
+        if start_time:
+            try:
+                st = datetime.datetime.fromisoformat(start_time)
+                diff = int((datetime.datetime.now(datetime.timezone.utc) - st).total_seconds())
+                eff_sec += diff
+            except Exception:
+                pass
+        # finalize: clear start_time, set end_time, set status finished
+        c.execute("UPDATE tasks SET effective_seconds = ?, start_time = NULL, end_time = ?, status = 'finished' WHERE id = ?",
+                  (eff_sec, datetime.datetime.now(datetime.timezone.utc).isoformat(), task_id))
         conn.commit()
     conn.close()
 
@@ -247,8 +282,29 @@ def finish(task_id):
         task_dict = list_tasks_detailed()
         task_obj = next((x for x in task_dict if x['id'] == task_id), None)
         action_html = render_template('_render_actions.html', task=task_obj)
-        return jsonify({'status':'finished','id':task_id, 'action_html': action_html, 'total_time_fmt': task_obj.get('total_time_fmt'), 'state': task_obj.get('state')})
+        return jsonify({'status':'finished','id':task_id, 'action_html': action_html, 'total_time_fmt': task_obj.get('total_time_fmt'), 'effective_time_fmt': task_obj.get('effective_time_fmt'), 'gun_time_fmt': task_obj.get('gun_time_fmt'), 'state': task_obj.get('state')})
     return redirect(url_for('dashboard_admin'))
+
+
+@app.route('/update_due/<int:task_id>', methods=['POST'])
+def update_due(task_id):
+    if 'user' not in session or session['user'].get('role') != 'admin':
+        return ("Forbidden", 403)
+    j = None
+    try:
+        j = flask_request.get_json(silent=True)
+    except Exception:
+        j = None
+    token = flask_request.form.get('csrf_token') or (j and j.get('csrf_token'))
+    if session.get('csrf_token') != token:
+        return ("Invalid CSRF", 403)
+    due = None
+    if j:
+        due = j.get('due_date')
+    else:
+        due = request.form.get('due_date')
+    update_task_field(task_id, 'due_date', due)
+    return jsonify({'id': task_id, 'due_date': due})
 
 
 @app.route('/tasks')
@@ -261,13 +317,57 @@ def tasks_api():
 def export():
     # export tasks to excel using pandas
     tasks = list_tasks_detailed()
+    # build dataframe with the same columns shown in the UI
     df = pd.DataFrame([{
-        'ID': t['id'], 'Title': t['title'], 'Description': t['description'], 'Employee': t['employee'],
-        'Client': t['client'], 'State': t['state'], 'Total': t['total_time_fmt']
+        'ID': t['id'],
+        'Title': t['title'],
+        'Vencimiento': t.get('due_date') or '',
+        'Employee': t['employee'] or '',
+        'Client': t['client'] or '',
+        'State': t['state'],
+        'Total': t['total_time_fmt'],
+        'Effective': t['effective_time_fmt'],
+        'GUN': t['gun_time_fmt']
     } for t in tasks])
+
     buf = io.BytesIO()
+    # Use xlsxwriter to apply cell formats (colors) per state
     with pd.ExcelWriter(buf, engine='xlsxwriter') as writer:
         df.to_excel(writer, index=False, sheet_name='tasks')
+        workbook = writer.book
+        worksheet = writer.sheets['tasks']
+
+        # define colors matching the UI row states
+        fmt_pending = workbook.add_format({'bg_color': '#f0f0f0'})
+        fmt_running = workbook.add_format({'bg_color': '#e6ffed'})
+        fmt_paused = workbook.add_format({'bg_color': '#e8f4ff'})
+        fmt_finished = workbook.add_format({'bg_color': '#dff7e6'})
+
+        # map states to formats
+        state_to_fmt = {
+            'pending': fmt_pending,
+            'running': fmt_running,
+            'paused': fmt_paused,
+            'finished': fmt_finished
+        }
+
+        # iterate rows and apply format based on State column (which is column F / index 5)
+        for row_idx, t in enumerate(tasks, start=1):
+            state = t.get('state')
+            fmt = state_to_fmt.get(state)
+            if fmt:
+                # apply formatting to the whole row range (A..I)
+                worksheet.set_row(row_idx, cell_format=fmt)
+
+        # set some column widths for readability
+        worksheet.set_column('A:A', 6)
+        worksheet.set_column('B:B', 20)
+        worksheet.set_column('C:C', 12)
+        worksheet.set_column('D:D', 18)
+        worksheet.set_column('E:E', 18)
+        worksheet.set_column('F:F', 12)
+        worksheet.set_column('G:I', 12)
+
     buf.seek(0)
     return send_file(buf, download_name='tasks.xlsx', as_attachment=True, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
