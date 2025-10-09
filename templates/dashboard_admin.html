@@ -11,58 +11,238 @@
     table { width:100%; border-collapse:collapse }
     th,td{padding:8px;border:1px solid #eee;text-align:left}
     .small{font-size:0.9em;color:#666}
+    .form-error { color:#a00; margin-bottom:8px }
+    .field-error { outline: 2px solid #f66; }
   </style>
 </head>
 
 <body>
-  <header>
-    <h2>Bienvenido, {{ user.name }} (Administrador)</h2>
-    <a href="/logout" class="logout">Cerrar sesión</a>
-  </header>
+
+  {% if form_error %}
+  <div class="form-error" role="alert">{{ form_error }}</div>
+  {% endif %}
 
   <div class="card">
-    <h1>Gestor de Tareas</h1>
-    <form id="createForm" method="POST" action="/create">
-      <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-      <div class="form-row">
-        <label>Título</label>
-        <select name="title" required>
-        <option value="Requerimiento">Requerimiento</option>
-        <option value="Nómina">Nómina</option>
-        <option value="Reproceso">Reproceso</option>
-        <option value="Liquidación">Liquidación</option>
-        <option value="OffCycle">OffCycle</option>
-        <option value="Alta">Alta</option>
-        <option value="Contable">Contable</option>
-        <option value="Gasto">Gasto</option>
-      </select>
-        </select>
+    <h2>Crear Tarea</h2>
+    <form id="createForm" method="POST" action="{{ url_for('create') }}">
+      <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}" />
+      <div>
+      <script>
+        // SSE / EventSource client: updates table in real-time; fallback to polling every 5s
+        (function(){
+          const updateFromTasks = (tasks) => {
+            tasks.forEach(t => {
+              const row = document.getElementById('task-' + t.id);
+              if (row) {
+                row.className = t.state;
+                const totalCell = row.querySelector('.total-total');
+                const effCell = row.querySelector('.total-effective');
+                const gunCell = row.querySelector('.total-gun');
+                if (totalCell) totalCell.textContent = t.total_time_fmt;
+                if (effCell) effCell.textContent = t.effective_time_fmt;
+                if (gunCell) gunCell.textContent = t.gun_time_fmt;
+                const stateCell = row.querySelector('td:nth-child(6)');
+                if (stateCell) stateCell.innerHTML = '<strong>' + t.state + '</strong>';
+              } else {
+                // if a new task appears, reload to see full row
+                location.reload();
+              }
+            });
+          };
 
-        <label>Asignar a empleado</label>
+          if (!!window.EventSource) {
+            const es = new EventSource('/stream');
+            es.onmessage = function(e) {
+              try {
+                const tasks = JSON.parse(e.data);
+                updateFromTasks(tasks);
+              } catch (err) {}
+            };
+            es.onerror = function() {
+              es.close();
+              // fallback: single immediate fetch then polling
+              fetch('/tasks').then(r=>r.json()).then(updateFromTasks).catch(()=>{});
+              setInterval(async () => {
+                try { const r = await fetch('/tasks'); const tasks = await r.json(); updateFromTasks(tasks); } catch (e) {}
+              }, 5000);
+            };
+          } else {
+            // fallback polling every 5s
+            setInterval(async () => {
+              try {
+                const res = await fetch('/tasks');
+                const tasks = await res.json();
+                updateFromTasks(tasks);
+              } catch (e) {}
+            }, 5000);
+          }
+        })();
+      </script>
+
+      <script>
+        // Delegación de eventos para botones de acciones (start/pause/resume/finish)
+        document.addEventListener('click', function (e) {
+          const btn = e.target.closest('button[data-cmd]');
+          if (!btn) return;
+          const cmd = btn.getAttribute('data-cmd');
+          const id = btn.getAttribute('data-id');
+          if (!cmd || !id) return;
+          e.preventDefault();
+          action(cmd, parseInt(id, 10));
+        });
+      </script>
+
+      <script>
+        async function action(cmd, id) {
+          const token = '{{ session.csrf_token }}';
+          try {
+            const res = await fetch('/' + cmd + '/' + id, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest'
+              },
+              body: JSON.stringify({csrf_token: token})
+            });
+            const j = await res.json();
+            if (j && j.action_html) {
+              const row = document.getElementById('task-' + id);
+              if (row) {
+                row.className = j.state || row.className;
+                const actionsCell = row.querySelector('.actions');
+                if (actionsCell) {
+                  actionsCell.innerHTML = j.action_html;
+                }
+                const totalCell = row.querySelector('.total-total');
+                const effCell = row.querySelector('.total-effective');
+                const gunCell = row.querySelector('.total-gun');
+                if (j.total_time_fmt && totalCell) totalCell.textContent = j.total_time_fmt;
+                if (j.effective_time_fmt && effCell) effCell.textContent = j.effective_time_fmt;
+                if (j.gun_time_fmt && gunCell) gunCell.textContent = j.gun_time_fmt;
+                const stateCell = row.querySelector('td:nth-child(6)');
+                if (stateCell && j.state) stateCell.innerHTML = '<strong>' + j.state + '</strong>';
+              } else {
+                location.reload();
+              }
+            } else {
+              refreshOnce(id);
+            }
+          } catch (e) {
+            console.error(e);
+            alert('Error en la acción');
+          }
+        }
+
+        async function refreshOnce(id) {
+          try {
+            const res = await fetch('/tasks');
+            const tasks = await res.json();
+            const t = tasks.find(x => x.id === id);
+            if (!t) return;
+            const row = document.getElementById('task-' + id);
+            if (!row) return location.reload();
+            row.className = t.state;
+            const totalCell = row.querySelector('.total-total');
+            const effCell = row.querySelector('.total-effective');
+            const gunCell = row.querySelector('.total-gun');
+            if (totalCell) totalCell.textContent = t.total_time_fmt;
+            if (effCell) effCell.textContent = t.effective_time_fmt;
+            if (gunCell) gunCell.textContent = t.gun_time_fmt;
+            row.querySelector('td:nth-child(6)').innerHTML = '<strong>' + t.state + '</strong>';
+          } catch (e) {
+            console.error(e);
+          }
+        }
+      </script>
+
+        <label>Título</label>
+        <input type="text" name="title" required value="{{ form.title if form is defined else '' }}" />
+      </div>
+      <div>
+        <label>Empleado</label>
         <select name="employee_id" required>
-          <option value="">-- Seleccionar --</option>
+          <option value="">-- Seleccione --</option>
           {% for e in employees %}
-          <option value="{{ e[0] }}">{{ e[1] }}</option>
+          <option value="{{ e[0] }}" {% if form is defined and (form.employee_id|string) == (e[0]|string) %}selected{% endif %}>{{ e[1] }}</option>
           {% endfor %}
         </select>
-
+      </div>
+      <div>
         <label>Cliente</label>
         <select name="client_id" required>
-          <option value="">-- Seleccionar --</option>
+          <option value="">-- Seleccione --</option>
           {% for c in clients %}
-          <option value="{{ c[0] }}">{{ c[1] }}</option>
+          <option value="{{ c[0] }}" {% if form is defined and (form.client_id|string) == (c[0]|string) %}selected{% endif %}>{{ c[1] }}</option>
           {% endfor %}
         </select>
-
+      </div>
+      <div>
         <label>Vencimiento</label>
-        <input type="date" name="vencimiento" id="vencimiento" />
+        <input type="date" name="vencimiento" id="vencimiento" value="{{ form.vencimiento if form is defined else '' }}" />
       </div>
 
-      <div class="form-actions">
+      <div class="form-actions" style="margin-top:8px">
         <button type="submit" class="big-btn big-btn-blue">➕ Agregar Tarea</button>
         <a href="/export" class="big-btn big-btn-green">📤 Exportar Excel</a>
       </div>
     </form>
+    <script>
+      // Enhance form: try AJAX submit and show inline errors; fallback to normal submit
+      (function(){
+        const form = document.getElementById('createForm');
+        if (!form) return;
+        let isSubmitting = false;
+        form.addEventListener('submit', async function(e){
+          e.preventDefault();
+          if (isSubmitting) return;
+          isSubmitting = true;
+          const submitBtn = form.querySelector('button[type="submit"]');
+          if (submitBtn) submitBtn.disabled = true;
+
+          // clear previous highlights
+          ['employee_id','client_id','vencimiento','title'].forEach(n=>{
+            const el = form.querySelector('[name="'+n+'"]'); if (el) el.classList.remove('field-error');
+          });
+          const fd = new FormData(form);
+          const json = {};
+          fd.forEach((v,k)=>json[k]=v);
+          json['csrf_token'] = form.querySelector('[name="csrf_token"]').value;
+          try {
+            const res = await fetch(form.action, {
+              method: 'POST',
+              headers: { 'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest' },
+              body: JSON.stringify(json)
+            });
+            if (res.ok) {
+              // success -> reload to see new task
+              setTimeout(()=>location.reload(), 400);
+              return;
+            }
+            const j = await res.json().catch(()=>null);
+            if (j && j.missing_labels) {
+              // show friendly message and highlight fields
+              const labelToField = { 'Vencimiento':'vencimiento', 'Empleado':'employee_id', 'Cliente':'client_id', 'Título':'title' };
+              j.missing_labels.forEach(lbl=>{
+                const fieldName = labelToField[lbl];
+                const el = form.querySelector('[name="'+fieldName+'"]');
+                if (el) el.classList.add('field-error');
+              });
+              alert('Faltan campos: ' + j.missing_labels.join(', '));
+            } else if (j && j.error) {
+              alert(j.error);
+            } else {
+              form.submit();
+            }
+          } catch(err) {
+            console.error(err);
+            form.submit();
+          } finally {
+            isSubmitting = false;
+            if (submitBtn) submitBtn.disabled = false;
+          }
+        });
+      })();
+    </script>
   </div>
 
   <div class="card">
@@ -87,15 +267,20 @@
         <tr id="task-{{ t['id'] }}" class="{{ t['state'] }}">
           <td>{{ t['id'] }}</td>
           <td>{{ t['title'] }}</td>
-          <td class="due-col">
+          {# Si la tarea está vencida por más de 2 días, marcar la celda en rojo y mostrar cuantos días #}
+          <td class="due-col {% if t.get('overdue') %}overdue{% endif %}">
             {% if t.get('due_date') %}
               {%- set parts = t.get('due_date').split('-') -%}
               <div class="due-text">{{ parts[2] }}/{{ parts[1] }}/{{ parts[0] }}</div>
+                {% if t.get('overdue') %}
+                  {% if t.get('days_overdue') and t.get('days_overdue') > 0 %}
+                    <div class="small" style="color:#a00">Vencida hace {{ t.get('days_overdue') }} días</div>
+                  {% else %}
+                    <div class="small" style="color:#a00">Vencida</div>
+                  {% endif %}
+                {% endif %}
             {% else %}
               <div class="due-text">-</div>
-            {% endif %}
-            {% if t['state'] in ['pending','running','paused'] %}
-              <button class="venc-btn" data-id="{{ t['id'] }}">Vencimiento</button>
             {% endif %}
           </td>
           <td>{{ t['employee'] or '-' }}</td>
@@ -124,11 +309,9 @@
   </div>
 
   <script>
-    async function refresh() {
-      try {
-        const res = await fetch('/tasks');
-        const tasks = await res.json();
-        const tbody = document.getElementById('tbody');
+    // SSE / EventSource client: updates table in real-time; fallback to polling every 5s
+    (function(){
+      const updateFromTasks = (tasks) => {
         tasks.forEach(t => {
           const row = document.getElementById('task-' + t.id);
           if (row) {
@@ -139,19 +322,55 @@
             if (totalCell) totalCell.textContent = t.total_time_fmt;
             if (effCell) effCell.textContent = t.effective_time_fmt;
             if (gunCell) gunCell.textContent = t.gun_time_fmt;
-            // state is in the 6th column header (ID, Título, Vencimiento, Empleado, Cliente, Estado,...)
             const stateCell = row.querySelector('td:nth-child(6)');
             if (stateCell) stateCell.innerHTML = '<strong>' + t.state + '</strong>';
           } else {
             location.reload();
           }
         });
-      } catch (e) {
-      } finally {
-        setTimeout(refresh, 1000);
+      };
+
+      if (!!window.EventSource) {
+        const es = new EventSource('/stream');
+        es.onmessage = function(e) {
+          try {
+            const tasks = JSON.parse(e.data);
+            updateFromTasks(tasks);
+          } catch (err) {}
+        };
+        es.onerror = function() {
+          es.close();
+          // fallback: single immediate fetch then polling
+          fetch('/tasks').then(r=>r.json()).then(updateFromTasks).catch(()=>{});
+          setInterval(async () => {
+            try { const r = await fetch('/tasks'); const tasks = await r.json(); updateFromTasks(tasks); } catch (e) {}
+          }, 5000);
+        };
+      } else {
+        // fallback polling every 5s
+        setInterval(async () => {
+          try {
+            const res = await fetch('/tasks');
+            const tasks = await res.json();
+            updateFromTasks(tasks);
+          } catch (e) {}
+        }, 5000);
       }
-    }
-    setTimeout(refresh, 1000);
+    })();
+  </script>
+
+  <script>
+    // Delegación de eventos para botones de acciones (start/pause/resume/finish)
+    document.addEventListener('click', function (e) {
+      const btn = e.target.closest('button[data-cmd]');
+      if (!btn) return;
+      const cmd = btn.getAttribute('data-cmd');
+      const id = btn.getAttribute('data-id');
+      if (!cmd || !id) return;
+      // prevent default if inside a form or such
+      e.preventDefault();
+      action(cmd, parseInt(id, 10));
+    });
   </script>
 
   <script>
@@ -226,81 +445,3 @@
 </body>
 </html>
 
-
-  <script>
-    // Delegated handler: buttons inside .actions with data-cmd/data-id will call action(cmd,id)
-    document.addEventListener('click', function(e) {
-      const btn = e.target.closest && e.target.closest('.actions button');
-      if (!btn) return;
-      const cmd = btn.getAttribute('data-cmd');
-      const id = btn.getAttribute('data-id');
-      if (cmd && id) {
-        e.preventDefault();
-        action(cmd, Number(id));
-      }
-    });
-  </script>
-
-  <script>
-    // funcionalidad del botón vencimiento: abre datepicker y guarda en DB
-    (function(){
-      const hidden = document.createElement('input');
-      hidden.type = 'date';
-      hidden.style.position = 'absolute'; hidden.style.left = '-9999px';
-      document.body.appendChild(hidden);
-
-      document.addEventListener('click', function(e){
-        const btn = e.target.closest && e.target.closest('.venc-btn');
-        if (!btn) return;
-        const id = btn.getAttribute('data-id');
-        // prefill hidden with current displayed date if any
-        const textEl = btn.parentElement.querySelector('.due-text');
-        if (textEl && textEl.textContent && textEl.textContent !== '-') {
-          const parts = textEl.textContent.split('/');
-          if (parts.length === 3) hidden.value = `${parts[2]}-${parts[1]}-${parts[0]}`;
-        } else { hidden.value = '' }
-
-        hidden.focus(); hidden.click();
-
-        const handler = async function(){
-          const val = hidden.value; // yyyy-mm-dd or ''
-          try {
-            const token = '{{ session.csrf_token }}';
-            const res = await fetch('/update_due/' + id, {
-              method: 'POST',
-              headers: { 'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest' },
-              body: JSON.stringify({ due_date: val, csrf_token: token })
-            });
-            if (res.ok) {
-              const j = await res.json();
-              const cell = document.querySelector('#task-' + id + ' .due-text');
-              if (cell) {
-                if (j.due_date) {
-                  const p = j.due_date.split('-');
-                  cell.textContent = `${p[2]}/${p[1]}/${p[0]}`;
-                } else {
-                  cell.textContent = '-';
-                }
-              }
-              // show toast
-              showToast('Vencimiento guardado');
-            } else {
-              alert('Error al guardar vencimiento');
-            }
-          } catch(err) { console.error(err); alert('Error en la petición') }
-          hidden.removeEventListener('change', handler);
-        };
-        hidden.addEventListener('change', handler);
-      });
-    })();
-  </script>
-
-      <div class="toast" id="toast"></div>
-      <script>
-        function showToast(msg){
-          const t = document.getElementById('toast');
-          if (!t) return;
-          t.textContent = msg; t.style.display='block';
-          setTimeout(()=>{ t.style.display='none'; }, 2200);
-        }
-      </script>

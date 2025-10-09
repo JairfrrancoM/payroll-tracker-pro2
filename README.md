@@ -42,6 +42,8 @@ Notas
 - Endpoints de control de tareas (`/create`, `/start/<id>`, `/pause/<id>`, `/resume/<id>`, `/finish/<id>`) están restringidos a usuarios con rol `admin`.
 - `export` genera un Excel con las tareas.
 
+- Actualización: se agregó un endpoint SSE (`/stream`) para actualizaciones en tiempo real desde el servidor. El cliente usa EventSource cuando está disponible; si no, el fallback hace polling cada 5 segundos (antes era 1s).
+
 Arranque y detención (rápido)
 
 - Ejecutar en primer plano (útil para desarrollo):

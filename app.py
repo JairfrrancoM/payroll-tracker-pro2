@@ -9,6 +9,7 @@ from flask import request as flask_request
 import io
 import pandas as pd
 from flask import render_template
+from flask import Response
 
 app = Flask(__name__)
 app.secret_key = "supersecretkey"
@@ -98,19 +99,111 @@ def create():
     token = flask_request.form.get('csrf_token') or (j and j.get('csrf_token'))
     if session.get('csrf_token') != token:
         return ("Invalid CSRF", 403)
-    title = request.form.get('title')
-    employee_id = request.form.get('employee_id')
-    client_id = request.form.get('client_id')
-    description = request.form.get('description', '')
-    due_date = request.form.get('vencimiento') or request.form.get('due_date')
+    # support both form-encoded and JSON body (AJAX) submissions
+    title = (request.form.get('title') or (j and j.get('title')))
+    employee_id = (request.form.get('employee_id') or (j and j.get('employee_id')))
+    client_id = (request.form.get('client_id') or (j and j.get('client_id')))
+    description = (request.form.get('description') or (j and j.get('description')) or '')
+    due_date = (request.form.get('vencimiento') or request.form.get('due_date') or (j and (j.get('vencimiento') or j.get('due_date'))))
 
     # validations: title, employee and vencimiento required server-side
-    if not title or not employee_id or not due_date:
-        return ("Missing required fields", 400)
+    missing = []
+    if not title:
+        missing.append('title')
+    if not employee_id:
+        missing.append('employee_id')
+    if not client_id:
+        missing.append('client_id')
+    if not due_date:
+        missing.append('vencimiento')
 
-    create_task(title, description, employee_id if employee_id else None, client_id if client_id else None, due_date)
+    # If any missing, for AJAX return JSON error, otherwise re-render dashboard with an inline message
+    if missing:
+        # map keys to user-friendly labels
+        label_map = {
+            'title': 'Título',
+            'employee_id': 'Empleado',
+            'client_id': 'Cliente',
+            'vencimiento': 'Vencimiento'
+        }
+        missing_labels = [label_map.get(k, k) for k in missing]
+        if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
+            return jsonify({'error': 'Missing required fields', 'missing_keys': missing, 'missing_labels': missing_labels}), 400
+        # prepare context to re-render dashboard with error and preserve submitted values
+        conn = get_connection()
+        c = conn.cursor()
+        c.execute("SELECT id, name FROM employees")
+        employees = c.fetchall()
+        c.execute("SELECT id, name FROM clients")
+        clients = c.fetchall()
+        conn.close()
+        tasks = list_tasks_detailed()
+        form = {
+            'title': title or '',
+            'employee_id': employee_id or '',
+            'client_id': client_id or '',
+            'vencimiento': due_date or '',
+            'description': description or ''
+        }
+        error_msg = 'Por favor complete los campos: ' + ', '.join(missing_labels)
+        return render_template('dashboard_admin.html', user=session['user'], tasks=tasks, employees=employees, clients=clients, form_error=error_msg, form=form)
+
+    # all required present -> perform transactional deduplication to avoid duplicates
+    import datetime
+    conn = get_connection()
+    c = conn.cursor()
+    try:
+        # lock the DB for this transaction to avoid race conditions
+        c.execute('BEGIN IMMEDIATE')
+        # check for any existing non-finished task with same identifying fields
+        c.execute("""
+            SELECT id FROM tasks WHERE title = ?
+            AND (employee_id = ? OR (employee_id IS NULL AND ? IS NULL))
+            AND (client_id = ? OR (client_id IS NULL AND ? IS NULL))
+            AND (due_date = ? OR (due_date IS NULL AND ? IS NULL))
+            AND (status IS NULL OR status != 'finished')
+            LIMIT 1
+        """, (
+            title,
+            employee_id if employee_id else None, employee_id if employee_id else None,
+            client_id if client_id else None, client_id if client_id else None,
+            due_date if due_date else None, due_date if due_date else None
+        ))
+        existing = c.fetchone()
+        if existing:
+            # already exists
+            conn.commit()
+            conn.close()
+            if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
+                return jsonify({'status': 'duplicate', 'id': existing[0]}), 409
+            return redirect(url_for('dashboard_admin'))
+
+        # insert new task here in the same transaction
+        created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        c.execute(
+            "INSERT INTO tasks (title, description, employee_id, client_id, due_date, status, effective_seconds, gun_seconds, created_at) VALUES (?, ?, ?, ?, ?, 'pending', 0, 0, ?)",
+            (title, description, employee_id if employee_id else None, client_id if client_id else None, due_date if due_date else None, created_at)
+        )
+        task_id = c.lastrowid
+        conn.commit()
+        conn.close()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+        # fallback to create_task (best-effort)
+        create_task(title, description, employee_id if employee_id else None, client_id if client_id else None, due_date)
+        if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
+            return jsonify({'status':'created'})
+        return redirect(url_for('dashboard_admin'))
+
     if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
-        return jsonify({'status':'created'})
+        return jsonify({'status':'created','id': task_id})
     return redirect(url_for('dashboard_admin'))
 
 
@@ -311,6 +404,26 @@ def update_due(task_id):
 def tasks_api():
     tasks = list_tasks_detailed()
     return jsonify(tasks)
+
+
+def sse_stream(interval=2):
+    import time, json
+    while True:
+        try:
+            tasks = list_tasks_detailed()
+            payload = json.dumps(tasks)
+            # SSE format: data: <payload>\n\n
+            yield f"data: {payload}\n\n"
+        except Exception:
+            # emit empty ping to keep connection alive
+            yield "data: []\n\n"
+        time.sleep(interval)
+
+
+@app.route('/stream')
+def stream():
+    # Server-Sent Events endpoint
+    return Response(sse_stream(), mimetype='text/event-stream')
 
 
 @app.route('/export')

@@ -85,6 +85,8 @@ def init_db():
             c.execute("ALTER TABLE tasks ADD COLUMN pause_time TEXT")
         if 'due_date' not in cols:
             c.execute("ALTER TABLE tasks ADD COLUMN due_date TEXT")
+        if 'created_at' not in cols:
+            c.execute("ALTER TABLE tasks ADD COLUMN created_at TEXT")
         conn.commit()
     except Exception:
         # if tasks doesn't exist yet or other issue, ignore — table was just created above
@@ -122,9 +124,11 @@ def insert_client(name, email):
 def create_task(title, description, employee_id, client_id, due_date=None):
     conn = get_connection()
     c = conn.cursor()
+    import datetime
+    created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     c.execute(
-        "INSERT INTO tasks (title, description, employee_id, client_id, due_date, status, effective_seconds, gun_seconds) VALUES (?, ?, ?, ?, ?, 'pending', 0, 0)",
-        (title, description, employee_id or None, client_id or None, due_date or None)
+        "INSERT INTO tasks (title, description, employee_id, client_id, due_date, status, effective_seconds, gun_seconds, created_at) VALUES (?, ?, ?, ?, ?, 'pending', 0, 0, ?)",
+        (title, description, employee_id or None, client_id or None, due_date or None, created_at)
     )
     conn.commit()
     task_id = c.lastrowid
@@ -203,6 +207,20 @@ def list_tasks_detailed():
             sec = s % 60
             return f"{h:02d}:{m:02d}:{sec:02d}"
 
+        # overdue logic: mark overdue if due_date is in the past (task not finished)
+        overdue = False
+        days_overdue = 0
+        if due_date:
+            try:
+                dd = datetime.datetime.fromisoformat(due_date)
+                delta = now - dd
+                # days_overdue is non-negative days passed since due date
+                days_overdue = max(0, delta.days)
+                if status != 'finished' and delta.total_seconds() > 0:
+                    overdue = True
+            except Exception:
+                overdue = False
+
         out.append({
             'id': tid,
             'title': title,
@@ -211,6 +229,8 @@ def list_tasks_detailed():
             'employee': emp,
             'client': cli,
             'due_date': due_date,
+            'overdue': overdue,
+            'days_overdue': days_overdue,
             'total_seconds': total,
             'total_time_fmt': fmt(total),
             'effective_seconds': eff,
