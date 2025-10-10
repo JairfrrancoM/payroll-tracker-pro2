@@ -1,22 +1,6 @@
-<!DOCTYPE html>
-<html lang="es">
-
-<head>
-  <meta charset="utf-8">
-  <title>Gestor de Tareas - Control de Tiempos</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <style>
-    /* keep some inline fallbacks so it's usable even without external CSS */
-    .card { background:#fff;padding:12px;border-radius:6px;margin-bottom:12px }
-    table { width:100%; border-collapse:collapse }
-    th,td{padding:8px;border:1px solid #eee;text-align:left}
-    .small{font-size:0.9em;color:#666}
-    .form-error { color:#a00; margin-bottom:8px }
-    .field-error { outline: 2px solid #f66; }
-  </style>
-</head>
-
-<body>
+{% extends 'layout.html' %}
+{% block content %}
+  <h1>Gestor de Tareas</h1>
 
   {% if form_error %}
   <div class="form-error" role="alert">{{ form_error }}</div>
@@ -96,16 +80,17 @@
         async function action(cmd, id) {
           const token = '{{ session.csrf_token }}';
           try {
-            const res = await fetch('/' + cmd + '/' + id, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest'
-              },
-              body: JSON.stringify({csrf_token: token})
-            });
-            const j = await res.json();
-            if (j && j.action_html) {
+              const res = await fetch('/' + cmd + '/' + id, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: JSON.stringify({csrf_token: token})
+              });
+              if (res.status === 403) { alert('No autorizado para realizar esta acción'); return; }
+              const j = await res.json();
+              if (j && j.action_html) {
               const row = document.getElementById('task-' + id);
               if (row) {
                 row.className = j.state || row.className;
@@ -155,35 +140,40 @@
         }
       </script>
 
-        <label>Título</label>
-        <input type="text" name="title" required value="{{ form.title if form is defined else '' }}" />
-      </div>
-      <div>
-        <label>Empleado</label>
-        <select name="employee_id" required>
-          <option value="">-- Seleccione --</option>
-          {% for e in employees %}
-          <option value="{{ e[0] }}" {% if form is defined and (form.employee_id|string) == (e[0]|string) %}selected{% endif %}>{{ e[1] }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label>Cliente</label>
-        <select name="client_id" required>
-          <option value="">-- Seleccione --</option>
-          {% for c in clients %}
-          <option value="{{ c[0] }}" {% if form is defined and (form.client_id|string) == (c[0]|string) %}selected{% endif %}>{{ c[1] }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label>Vencimiento</label>
-        <input type="date" name="vencimiento" id="vencimiento" value="{{ form.vencimiento if form is defined else '' }}" />
+      <div class="form-row" style="margin-bottom:8px">
+        <div>
+          <label>Título</label>
+          <input type="text" name="title" required value="{{ form.title if form is defined else '' }}" />
+        </div>
+        <div>
+          <label>Empleado</label>
+          <select name="employee_id" required>
+            <option value="">-- Seleccione --</option>
+            {% for e in employees %}
+            <option value="{{ e[0] }}" {% if form is defined and (form.employee_id|string) == (e[0]|string) %}selected{% endif %}>{{ e[1] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label>Cliente</label>
+          <select name="client_id" required>
+            <option value="">-- Seleccione --</option>
+            {% for c in clients %}
+            <option value="{{ c[0] }}" {% if form is defined and (form.client_id|string) == (c[0]|string) %}selected{% endif %}>{{ c[1] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label>Vencimiento</label>
+          <input type="date" name="vencimiento" id="vencimiento" value="{{ form.vencimiento if form is defined else '' }}" />
+        </div>
       </div>
 
       <div class="form-actions" style="margin-top:8px">
-        <button type="submit" class="big-btn big-btn-blue">➕ Agregar Tarea</button>
-        <a href="/export" class="big-btn big-btn-green">📤 Exportar Excel</a>
+        <button type="submit" class="big-btn big-btn-blue big-btn-sm">➕ Agregar Tarea</button>
+        {% if user and user.role == 'admin' %}
+          <a href="/export" class="big-btn big-btn-green big-btn-sm">📤 Exportar Excel</a>
+        {% endif %}
       </div>
     </form>
     <script>
@@ -244,6 +234,7 @@
       })();
     </script>
   </div>
+  {# Employee / Client creation moved to admin menu in the header per UX request #}
 
   <div class="card">
     <h2>Lista de Tareas</h2>
@@ -301,6 +292,7 @@
             {% else %}
               <span class="small">-</span>
             {% endif %}
+            <!-- asignación ahora se hace desde el select en el formulario -->
           </td>
         </tr>
         {% endfor %}
@@ -370,6 +362,30 @@
       // prevent default if inside a form or such
       e.preventDefault();
       action(cmd, parseInt(id, 10));
+    });
+
+    // assign buttons
+    document.addEventListener('click', async function(e){
+      const b = e.target.closest('.assign-btn');
+      if (!b) return;
+      e.preventDefault();
+      const id = b.getAttribute('data-id');
+      try {
+        const res = await fetch('/assign/' + id, { method: 'POST', headers: {'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest'}, body: JSON.stringify({}) });
+        const j = await res.json();
+        if (j && j.employee) {
+          const row = document.getElementById('task-' + id);
+          if (row) {
+            row.querySelector('td:nth-child(4)').textContent = j.employee || '-';
+            // update action cell if provided
+            if (j.action_html) row.querySelector('.actions').innerHTML = j.action_html;
+          } else {
+            location.reload();
+          }
+        } else if (j && j.error) {
+          alert('Error: ' + j.error);
+        }
+      } catch (err) { console.error(err); alert('Error al asignar'); }
     });
   </script>
 
@@ -442,6 +458,5 @@
     }
   </script>
 
-</body>
-</html>
+{% endblock %}
 

@@ -1,21 +1,20 @@
-<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8">
-  <title>Iniciar Sesión</title>
-  <link rel="stylesheet" href="/static/style.css">
-</head>
-<body>
+{% extends 'layout.html' %}
+{% block content %}
+  <div class="login-hero">
+    <h1 style="color:#000">¡Bienvenido a Payroll Tracker!</h1>
+  </div>
   <div class="login-container">
-    <h2>Ingreso al sistema</h2>
+    <h2 style="text-align:center;font-size:28px;margin:0 0 10px 0">Inicia sesión</h2>
     {% if error %}
       <p class="error">{{ error }}</p>
     {% endif %}
     <form method="POST">
       <input type="email" name="email" placeholder="Correo electrónico" required>
       <input type="password" name="password" placeholder="Contraseña" required>
-      <button type="submit">Entrar</button>
+      <button type="submit" class="login-btn">Entrar</button>
     </form>
+    <div style="text-align:center;margin-top:18px">
+      <img src="{{ url_for('static', filename='effitrack-logo.png') }}" alt="EffiTrack" class="login-logo">
+    </div>
   </div>
-</body>
-</html>
+{% endblock %}

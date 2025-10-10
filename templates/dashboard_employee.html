@@ -1,19 +1,123 @@
-<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8">
-  <title>Panel Empleado</title>
-  <link rel="stylesheet" href="/static/style.css">
-</head>
-<body>
-  <header>
-    <h2>Bienvenido, {{ user.name }} (Empleado)</h2>
-    <a href="/logout" class="logout">Cerrar sesión</a>
-  </header>
-
-  <div class="content">
-    <h3>⏱️ Control de tiempo</h3>
-    <p>Aquí podrás registrar tus horas, tareas y pausas (en desarrollo).</p>
+{% extends 'layout.html' %}
+{% block content %}
+  <h2>Bienvenido, {{ user.name }} (Empleado)</h2>
+  <div class="card">
+    <h3>Tus Tareas Asignadas</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Título</th>
+          <th>Vencimiento</th>
+          <th>Cliente</th>
+          <th>Estado</th>
+          <th>Tiempo Total</th>
+          <th>Tiempo Efectivo</th>
+          <th>Tiempo en GUN</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in tasks %}
+        <tr id="task-{{ t['id'] }}" class="{{ t['state'] }}">
+          <td>{{ t['id'] }}</td>
+          <td>{{ t['title'] }}</td>
+          <td>{% if t.due_date %}{{ t.due_date }}{% else %}-{% endif %}</td>
+          <td>{{ t['client'] or '-' }}</td>
+          <td><strong>{{ t['state'] }}</strong></td>
+          <td class="total total-total">{{ t['total_time_fmt'] }}</td>
+          <td class="total total-effective">{{ t['effective_time_fmt'] }}</td>
+          <td class="total total-gun">{{ t['gun_time_fmt'] }}</td>
+          <td class="actions">
+            {% if t['state'] == 'pending' %}
+              <button title="Iniciar" aria-label="Iniciar" data-cmd="start" data-id="{{ t['id'] }}">▶</button>
+            {% elif t['state'] == 'running' %}
+              <button title="Pausar" aria-label="Pausar" data-cmd="pause" data-id="{{ t['id'] }}">⏸</button>
+              <button title="Finalizar" aria-label="Finalizar" data-cmd="finish" data-id="{{ t['id'] }}">✓</button>
+            {% elif t['state'] == 'paused' %}
+              <button title="Reanudar" aria-label="Reanudar" data-cmd="resume" data-id="{{ t['id'] }}">▶</button>
+              <button title="Finalizar" aria-label="Finalizar" data-cmd="finish" data-id="{{ t['id'] }}">✓</button>
+            {% else %}
+              <span class="small">-</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9">No tienes tareas asignadas.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
-</body>
-</html>
+
+  <script>
+    // EventSource for real-time updates (same as admin)
+    (function(){
+      const updateFromTasks = (tasks) => {
+        tasks.forEach(t => {
+          const row = document.getElementById('task-' + t.id);
+          if (row) {
+            row.className = t.state;
+            const totalCell = row.querySelector('.total-total');
+            const effCell = row.querySelector('.total-effective');
+            const gunCell = row.querySelector('.total-gun');
+            if (totalCell) totalCell.textContent = t.total_time_fmt;
+            if (effCell) effCell.textContent = t.effective_time_fmt;
+            if (gunCell) gunCell.textContent = t.gun_time_fmt;
+            const stateCell = row.querySelector('td:nth-child(5)');
+            if (stateCell) stateCell.innerHTML = '<strong>' + t.state + '</strong>';
+          } else {
+            // ignore tasks that don't belong to this employee's table
+            // (avoids forcing a reload when SSE broadcasts all tasks)
+          }
+        });
+      };
+
+      if (!!window.EventSource) {
+        const es = new EventSource('/stream');
+        es.onmessage = function(e) {
+          try { const tasks = JSON.parse(e.data); updateFromTasks(tasks); } catch (err) {}
+        };
+        es.onerror = function() {
+          es.close();
+          fetch('/tasks').then(r=>r.json()).then(updateFromTasks).catch(()=>{});
+          setInterval(async ()=>{ try { const r = await fetch('/tasks'); const tasks = await r.json(); updateFromTasks(tasks); } catch(e){} }, 5000);
+        };
+      } else {
+        setInterval(async ()=>{ try { const r = await fetch('/tasks'); const tasks = await r.json(); updateFromTasks(tasks); } catch(e){} }, 5000);
+      }
+    })();
+
+    // Delegated action handler (same as admin)
+    document.addEventListener('click', function (e) {
+      const btn = e.target.closest('button[data-cmd]');
+      if (!btn) return;
+      const cmd = btn.getAttribute('data-cmd');
+      const id = btn.getAttribute('data-id');
+      if (!cmd || !id) return;
+      e.preventDefault();
+      (async function(){
+        try {
+          const res = await fetch('/' + cmd + '/' + id, {
+            method: 'POST',
+            headers: { 'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest' },
+            body: JSON.stringify({ csrf_token: '{{ session.csrf_token }}' })
+          });
+          if (res.status === 403) { alert('No estás autorizado para realizar esta acción sobre esta tarea'); return; }
+          const j = await res.json().catch(()=>null);
+          if (j && j.action_html) {
+            const row = document.getElementById('task-' + id);
+            if (row) {
+              row.className = j.state || row.className;
+              const actionsCell = row.querySelector('.actions'); if (actionsCell) actionsCell.innerHTML = j.action_html;
+              const totalCell = row.querySelector('.total-total'); const effCell = row.querySelector('.total-effective'); const gunCell = row.querySelector('.total-gun');
+              if (j.total_time_fmt && totalCell) totalCell.textContent = j.total_time_fmt;
+              if (j.effective_time_fmt && effCell) effCell.textContent = j.effective_time_fmt;
+              if (j.gun_time_fmt && gunCell) gunCell.textContent = j.gun_time_fmt;
+            } else { location.reload(); }
+          } else { location.reload(); }
+        } catch(err) { console.error(err); alert('Error'); }
+      })();
+    });
+  </script>
+
+{% endblock %}

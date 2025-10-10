@@ -7,10 +7,9 @@ from app import app
 
 def test_export_endpoint():
     client = app.test_client()
-    # no auth needed for export in current implementation
+    # export is restricted to admin users
     rv = client.get('/export')
-    assert rv.status_code == 200
-    assert rv.headers['Content-Type'].startswith('application/vnd.openxmlformats')
+    assert rv.status_code == 403
 
 
 def test_create_forbidden_without_admin():

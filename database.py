@@ -28,7 +28,9 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             position TEXT NOT NULL,
-            salary REAL NOT NULL
+            salary REAL NOT NULL,
+            id_number TEXT,
+            email TEXT
         )
     """)
 
@@ -37,7 +39,8 @@ def init_db():
         CREATE TABLE IF NOT EXISTS clients (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
-            email TEXT
+            email TEXT,
+            nit TEXT
         )
     """)
 
@@ -94,6 +97,56 @@ def init_db():
 
     conn.close()
 
+    # Ensure there is at least one admin user and some demo employee/client for tests
+    try:
+        from werkzeug.security import generate_password_hash
+        conn = get_connection()
+        c = conn.cursor()
+        # default admin Mateo
+        c.execute("SELECT id FROM users WHERE email = ?", ('mateo@empresa.com',))
+        if not c.fetchone():
+            hashed = generate_password_hash('123456')
+            c.execute("INSERT INTO users (name, email, password, role) VALUES (?, ?, ?, ?)", ('Mateo', 'mateo@empresa.com', hashed, 'admin'))
+        # ensure at least one employee
+        c.execute("SELECT COUNT(*) FROM employees")
+        if c.fetchone()[0] == 0:
+            c.execute("INSERT INTO employees (name, position, salary) VALUES (?, ?, ?)", ('Empleado Demo', 'Empleado', 0))
+        # ensure at least one client
+        c.execute("SELECT COUNT(*) FROM clients")
+        if c.fetchone()[0] == 0:
+            c.execute("INSERT INTO clients (name, email) VALUES (?, ?)", ('Cliente Demo', 'cliente@demo.com'))
+        conn.commit()
+        conn.close()
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+    # Ensure employees table has id_number and email columns
+    try:
+        conn = get_connection()
+        c = conn.cursor()
+        c.execute("PRAGMA table_info(employees)")
+        emp_cols = [r[1] for r in c.fetchall()]
+        if 'id_number' not in emp_cols:
+            c.execute("ALTER TABLE employees ADD COLUMN id_number TEXT")
+        if 'email' not in emp_cols:
+            c.execute("ALTER TABLE employees ADD COLUMN email TEXT")
+        if 'user_id' not in emp_cols:
+            c.execute("ALTER TABLE employees ADD COLUMN user_id INTEGER")
+        c.execute("PRAGMA table_info(clients)")
+        cli_cols = [r[1] for r in c.fetchall()]
+        if 'nit' not in cli_cols:
+            c.execute("ALTER TABLE clients ADD COLUMN nit TEXT")
+        conn.commit()
+        conn.close()
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
 
 def insert_user(name, email, password, role):
     conn = get_connection()
@@ -101,22 +154,34 @@ def insert_user(name, email, password, role):
     c.execute("INSERT INTO users (name, email, password, role) VALUES (?, ?, ?, ?)",
               (name, email, password, role))
     conn.commit()
+    uid = c.lastrowid
     conn.close()
+    return uid
 
 
-def insert_employee(name, position, salary):
+def insert_employee(name, position, salary, id_number=None, email=None, user_id=None):
     conn = get_connection()
     c = conn.cursor()
-    c.execute("INSERT INTO employees (name, position, salary) VALUES (?, ?, ?)",
-              (name, position, salary))
+    try:
+        c.execute(
+            "INSERT INTO employees (name, position, salary, id_number, email, user_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, position, salary, id_number, email, user_id)
+        )
+    except Exception:
+        c.execute("INSERT INTO employees (name, position, salary) VALUES (?, ?, ?)", (name, position, salary))
     conn.commit()
+    eid = c.lastrowid
     conn.close()
+    return eid
 
 
-def insert_client(name, email):
+def insert_client(name, email, nit=None):
     conn = get_connection()
     c = conn.cursor()
-    c.execute("INSERT INTO clients (name, email) VALUES (?, ?)", (name, email))
+    try:
+        c.execute("INSERT INTO clients (name, email, nit) VALUES (?, ?, ?)", (name, email, nit))
+    except Exception:
+        c.execute("INSERT INTO clients (name, email) VALUES (?, ?)", (name, email))
     conn.commit()
     conn.close()
 
@@ -162,6 +227,7 @@ def list_tasks_detailed():
     c.execute("""
         SELECT t.id, t.title, t.description, t.status, t.start_time, t.end_time, t.accumulated_seconds,
                t.effective_seconds, t.gun_seconds, t.pause_time, t.due_date,
+               t.employee_id, t.client_id,
                e.name AS employee, c.name AS client
         FROM tasks t
         LEFT JOIN employees e ON t.employee_id = e.id
@@ -174,7 +240,7 @@ def list_tasks_detailed():
     out = []
     for r in rows:
         (tid, title, desc, status, start_time, end_time, acc_sec,
-         eff_sec, gun_sec, pause_time, due_date, emp, cli) = r
+         eff_sec, gun_sec, pause_time, due_date, emp_id, cli_id, emp, cli) = r
 
         # base values
         eff = eff_sec or 0
@@ -228,6 +294,8 @@ def list_tasks_detailed():
             'state': status,
             'employee': emp,
             'client': cli,
+            'employee_id': emp_id,
+            'client_id': cli_id,
             'due_date': due_date,
             'overdue': overdue,
             'days_overdue': days_overdue,

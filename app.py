@@ -1,7 +1,7 @@
 from flask import Flask, render_template, request, redirect, url_for, session
 from database import get_user_by_email, get_all_tasks
-from werkzeug.security import check_password_hash
-from database import create_task, list_tasks_detailed, update_task_field, get_task
+from werkzeug.security import check_password_hash, generate_password_hash
+from database import create_task, list_tasks_detailed, update_task_field, get_task, insert_employee, insert_client, insert_user
 from database import get_connection
 import datetime
 from flask import send_file, jsonify
@@ -11,8 +11,13 @@ import pandas as pd
 from flask import render_template
 from flask import Response
 
+import os
+import secrets as _secrets
+
 app = Flask(__name__)
-app.secret_key = "supersecretkey"
+# Prefer an environment-provided secret in production. If not set, generate a random one for this process.
+# NOTE: For persistent sessions across restarts set FLASK_SECRET env var.
+app.secret_key = os.environ.get('FLASK_SECRET') or _secrets.token_urlsafe(32)
 
 
 @app.route("/")
@@ -31,6 +36,8 @@ def login():
 
         user = get_user_by_email(email)
 
+        # rely on database init to create default accounts; do not create users during login
+
         if user and check_password_hash(user[3], password):
             session["user"] = {
                 "id": user[0],
@@ -45,7 +52,30 @@ def login():
             if user[4] == "admin":
                 return redirect(url_for("dashboard_admin"))
             else:
+                # Ensure there is an employees record for this user so tasks can be assigned
+                emp_id = None
+                try:
+                    conn = get_connection()
+                    c = conn.cursor()
+                    c.execute("SELECT id FROM employees WHERE name = ?", (user[1],))
+                    exist = c.fetchone()
+                    if not exist:
+                        insert_employee(user[1], 'Empleado', 0)
+                        # re-query to get id
+                        c.execute("SELECT id FROM employees WHERE name = ?", (user[1],))
+                        exist = c.fetchone()
+                    if exist:
+                        emp_id = exist[0]
+                    conn.close()
+                except Exception:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                # store employee_id in session for ownership checks
+                session['user']['employee_id'] = emp_id
                 return redirect(url_for("dashboard_employee"))
+
 
         return render_template("login.html", error="Credenciales incorrectas")
 
@@ -74,8 +104,11 @@ def dashboard_admin():
 def dashboard_employee():
     if "user" not in session or session["user"]["role"] != "empleado":
         return redirect(url_for("login"))
-
-    return render_template("dashboard_employee.html", user=session["user"])
+    # Only pass tasks assigned to this logged-in employee (by employee_id)
+    all_tasks = list_tasks_detailed()
+    my_emp_id = session['user'].get('employee_id')
+    tasks = [t for t in all_tasks if t.get('employee_id') is not None and my_emp_id is not None and int(t.get('employee_id')) == int(my_emp_id)]
+    return render_template("dashboard_employee.html", user=session["user"], tasks=tasks)
 
 
 @app.route("/logout")
@@ -90,72 +123,34 @@ def create():
     # only admin can create tasks
     if 'user' not in session or session['user'].get('role') != 'admin':
         return ("Forbidden", 403)
-    # validate csrf (allow form or JSON)
+
+    # parse JSON or form
     j = None
     try:
         j = flask_request.get_json(silent=True)
     except Exception:
         j = None
+
+    title = flask_request.form.get('title') or (j and j.get('title'))
+    description = flask_request.form.get('description') or (j and j.get('description'))
+    # tests send vencimiento key for due date
+    due_date = flask_request.form.get('vencimiento') or (j and j.get('vencimiento')) or flask_request.form.get('due_date') or (j and j.get('due_date'))
+    employee_id = flask_request.form.get('employee_id') or (j and j.get('employee_id'))
+    client_id = flask_request.form.get('client_id') or (j and j.get('client_id'))
+
+    # CSRF check
     token = flask_request.form.get('csrf_token') or (j and j.get('csrf_token'))
     if session.get('csrf_token') != token:
         return ("Invalid CSRF", 403)
-    # support both form-encoded and JSON body (AJAX) submissions
-    title = (request.form.get('title') or (j and j.get('title')))
-    employee_id = (request.form.get('employee_id') or (j and j.get('employee_id')))
-    client_id = (request.form.get('client_id') or (j and j.get('client_id')))
-    description = (request.form.get('description') or (j and j.get('description')) or '')
-    due_date = (request.form.get('vencimiento') or request.form.get('due_date') or (j and (j.get('vencimiento') or j.get('due_date'))))
 
-    # validations: title, employee and vencimiento required server-side
-    missing = []
     if not title:
-        missing.append('title')
-    if not employee_id:
-        missing.append('employee_id')
-    if not client_id:
-        missing.append('client_id')
-    if not due_date:
-        missing.append('vencimiento')
+        return ("Missing title", 400)
 
-    # If any missing, for AJAX return JSON error, otherwise re-render dashboard with an inline message
-    if missing:
-        # map keys to user-friendly labels
-        label_map = {
-            'title': 'Título',
-            'employee_id': 'Empleado',
-            'client_id': 'Cliente',
-            'vencimiento': 'Vencimiento'
-        }
-        missing_labels = [label_map.get(k, k) for k in missing]
-        if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
-            return jsonify({'error': 'Missing required fields', 'missing_keys': missing, 'missing_labels': missing_labels}), 400
-        # prepare context to re-render dashboard with error and preserve submitted values
-        conn = get_connection()
-        c = conn.cursor()
-        c.execute("SELECT id, name FROM employees")
-        employees = c.fetchall()
-        c.execute("SELECT id, name FROM clients")
-        clients = c.fetchall()
-        conn.close()
-        tasks = list_tasks_detailed()
-        form = {
-            'title': title or '',
-            'employee_id': employee_id or '',
-            'client_id': client_id or '',
-            'vencimiento': due_date or '',
-            'description': description or ''
-        }
-        error_msg = 'Por favor complete los campos: ' + ', '.join(missing_labels)
-        return render_template('dashboard_admin.html', user=session['user'], tasks=tasks, employees=employees, clients=clients, form_error=error_msg, form=form)
-
-    # all required present -> perform transactional deduplication to avoid duplicates
-    import datetime
+    # transactional deduplication to avoid duplicates under race
     conn = get_connection()
     c = conn.cursor()
     try:
-        # lock the DB for this transaction to avoid race conditions
         c.execute('BEGIN IMMEDIATE')
-        # check for any existing non-finished task with same identifying fields
         c.execute("""
             SELECT id FROM tasks WHERE title = ?
             AND (employee_id = ? OR (employee_id IS NULL AND ? IS NULL))
@@ -165,24 +160,22 @@ def create():
             LIMIT 1
         """, (
             title,
-            employee_id if employee_id else None, employee_id if employee_id else None,
-            client_id if client_id else None, client_id if client_id else None,
+            int(employee_id) if employee_id else None, int(employee_id) if employee_id else None,
+            int(client_id) if client_id else None, int(client_id) if client_id else None,
             due_date if due_date else None, due_date if due_date else None
         ))
         existing = c.fetchone()
         if existing:
-            # already exists
             conn.commit()
             conn.close()
             if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
                 return jsonify({'status': 'duplicate', 'id': existing[0]}), 409
             return redirect(url_for('dashboard_admin'))
 
-        # insert new task here in the same transaction
         created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
         c.execute(
             "INSERT INTO tasks (title, description, employee_id, client_id, due_date, status, effective_seconds, gun_seconds, created_at) VALUES (?, ?, ?, ?, ?, 'pending', 0, 0, ?)",
-            (title, description, employee_id if employee_id else None, client_id if client_id else None, due_date if due_date else None, created_at)
+            (title, description, int(employee_id) if employee_id else None, int(client_id) if client_id else None, due_date if due_date else None, created_at)
         )
         task_id = c.lastrowid
         conn.commit()
@@ -196,8 +189,8 @@ def create():
             conn.close()
         except Exception:
             pass
-        # fallback to create_task (best-effort)
-        create_task(title, description, employee_id if employee_id else None, client_id if client_id else None, due_date)
+        # best-effort fallback
+        create_task(title, description, int(employee_id) if employee_id else None, int(client_id) if client_id else None, due_date)
         if flask_request.headers.get('X-Requested-With') == 'XMLHttpRequest' or flask_request.is_json:
             return jsonify({'status':'created'})
         return redirect(url_for('dashboard_admin'))
@@ -210,8 +203,23 @@ def create():
 # Start a task (set status running and start_time)
 @app.route('/start/<int:task_id>', methods=['POST'])
 def start(task_id):
-    if 'user' not in session or session['user'].get('role') != 'admin':
+    if 'user' not in session:
         return ("Forbidden", 403)
+    # allow if admin, or if empleado and owns the task
+    user = session['user']
+    if user.get('role') != 'admin':
+        # verify ownership by comparing employee_id on the task with session value
+        conn = get_connection()
+        c = conn.cursor()
+        c.execute("SELECT employee_id FROM tasks WHERE id = ?", (task_id,))
+        row = c.fetchone()
+        conn.close()
+        if not row:
+            return ("Not found", 404)
+        task_emp_id = row[0]
+        session_emp_id = session['user'].get('employee_id')
+        if task_emp_id is None or session_emp_id is None or int(task_emp_id) != int(session_emp_id):
+            return ("Forbidden", 403)
     # CSRF check (allow form or JSON)
     j = None
     try:
@@ -243,8 +251,21 @@ def start(task_id):
 
 @app.route('/pause/<int:task_id>', methods=['POST'])
 def pause(task_id):
-    if 'user' not in session or session['user'].get('role') != 'admin':
+    if 'user' not in session:
         return ("Forbidden", 403)
+    user = session['user']
+    if user.get('role') != 'admin':
+        conn = get_connection()
+        c = conn.cursor()
+        c.execute("SELECT employee_id FROM tasks WHERE id = ?", (task_id,))
+        row = c.fetchone()
+        conn.close()
+        if not row:
+            return ("Not found", 404)
+        task_emp_id = row[0]
+        session_emp_id = session['user'].get('employee_id')
+        if task_emp_id is None or session_emp_id is None or int(task_emp_id) != int(session_emp_id):
+            return ("Forbidden", 403)
     j = None
     try:
         j = flask_request.get_json(silent=True)
@@ -292,8 +313,21 @@ def pause(task_id):
 
 @app.route('/resume/<int:task_id>', methods=['POST'])
 def resume(task_id):
-    if 'user' not in session or session['user'].get('role') != 'admin':
+    if 'user' not in session:
         return ("Forbidden", 403)
+    user = session['user']
+    if user.get('role') != 'admin':
+        conn = get_connection()
+        c = conn.cursor()
+        c.execute("SELECT employee_id FROM tasks WHERE id = ?", (task_id,))
+        row = c.fetchone()
+        conn.close()
+        if not row:
+            return ("Not found", 404)
+        task_emp_id = row[0]
+        session_emp_id = session['user'].get('employee_id')
+        if task_emp_id is None or session_emp_id is None or int(task_emp_id) != int(session_emp_id):
+            return ("Forbidden", 403)
     j = None
     try:
         j = flask_request.get_json(silent=True)
@@ -337,8 +371,22 @@ def resume(task_id):
 
 @app.route('/finish/<int:task_id>', methods=['POST'])
 def finish(task_id):
-    if 'user' not in session or session['user'].get('role') != 'admin':
+    if 'user' not in session:
         return ("Forbidden", 403)
+    user = session['user']
+    if user.get('role') != 'admin':
+        conn = get_connection()
+        c = conn.cursor()
+        c.execute("SELECT employee_id FROM tasks WHERE id = ?", (task_id,))
+        row = c.fetchone()
+        conn.close()
+        if not row:
+            return ("Not found", 404)
+        task_emp_id = row[0]
+        session_emp_id = session['user'].get('employee_id')
+        if task_emp_id is None or session_emp_id is None or int(task_emp_id) != int(session_emp_id):
+            return ("Forbidden", 403)
+    # CSRF check
     j = None
     try:
         j = flask_request.get_json(silent=True)
@@ -348,10 +396,9 @@ def finish(task_id):
     if session.get('csrf_token') != token:
         return ("Invalid CSRF", 403)
 
-    # if running, first pause to accumulate
+    # accumulate running time into effective_seconds and finalize
     conn = get_connection()
     c = conn.cursor()
-    # if running, accumulate running time into effective_seconds
     c.execute("SELECT start_time, effective_seconds, gun_seconds FROM tasks WHERE id = ?", (task_id,))
     row = c.fetchone()
     if row:
@@ -376,6 +423,99 @@ def finish(task_id):
         task_obj = next((x for x in task_dict if x['id'] == task_id), None)
         action_html = render_template('_render_actions.html', task=task_obj)
         return jsonify({'status':'finished','id':task_id, 'action_html': action_html, 'total_time_fmt': task_obj.get('total_time_fmt'), 'effective_time_fmt': task_obj.get('effective_time_fmt'), 'gun_time_fmt': task_obj.get('gun_time_fmt'), 'state': task_obj.get('state')})
+    return redirect(url_for('dashboard_admin'))
+@app.route('/admin/create_employee', methods=['POST'])
+def admin_create_employee():
+    if 'user' not in session or session['user'].get('role') != 'admin':
+        return ("Forbidden", 403)
+    j = None
+    try:
+        j = flask_request.get_json(silent=True)
+    except Exception:
+        j = None
+    token = flask_request.form.get('csrf_token') or (j and j.get('csrf_token'))
+    if session.get('csrf_token') != token:
+        return ("Invalid CSRF", 403)
+    # extract fields from form or json
+    name = flask_request.form.get('name') or (j and j.get('name'))
+    position = flask_request.form.get('position') or (j and j.get('position'))
+    salary = flask_request.form.get('salary') or (j and j.get('salary'))
+    id_number = flask_request.form.get('id_number') or (j and j.get('id_number'))
+    email = flask_request.form.get('email') or (j and j.get('email'))
+    create_user = (flask_request.form.get('create_user') or (j and j.get('create_user')))
+    user_email = flask_request.form.get('email') or (j and j.get('email'))
+    user_password = flask_request.form.get('password') or (j and j.get('password'))
+    user_role = flask_request.form.get('role') or (j and j.get('role'))
+    if not name:
+        return ("Missing name", 400)
+    # call insert_employee with new optional fields
+    try:
+        # try to insert with id_number and email if present
+        conn = get_connection()
+        c = conn.cursor()
+        c.execute("INSERT INTO employees (name, position, salary, id_number, email) VALUES (?, ?, ?, ?, ?)",
+                  (name, position or 'Empleado', float(salary or 0), id_number, email))
+        conn.commit()
+        conn.close()
+    except Exception:
+        insert_employee(name, position or 'Empleado', float(salary or 0))
+    # optionally create a user account tied by name/email
+    if create_user and user_email and user_password and user_role:
+        try:
+            hashed = generate_password_hash(user_password)
+            new_uid = insert_user(name, user_email, hashed, user_role)
+            # if the created user is an empleado, also create linked employee row
+            if user_role == 'empleado':
+                try:
+                    insert_employee(name, 'Empleado', 0, None, user_email, new_uid)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    return redirect(url_for('dashboard_admin'))
+
+@app.route('/admin/create_client', methods=['POST'])
+def admin_create_client():
+    # this endpoint is now handled by create_user flow; keep for compatibility but redirect
+    return redirect(url_for('dashboard_admin'))
+    
+
+
+@app.route('/assign/<int:task_id>', methods=['POST'])
+def assign(task_id):
+    # endpoint removed: assignments should be done via admin create/edit UI
+    return ("Not available", 404)
+
+
+@app.route('/admin/create_user', methods=['POST'])
+def admin_create_user():
+    if 'user' not in session or session['user'].get('role') != 'admin':
+        return ("Forbidden", 403)
+    j = None
+    try:
+        j = flask_request.get_json(silent=True)
+    except Exception:
+        j = None
+    token = flask_request.form.get('csrf_token') or (j and j.get('csrf_token'))
+    if session.get('csrf_token') != token:
+        return ("Invalid CSRF", 403)
+    name = flask_request.form.get('name') or (j and j.get('name'))
+    id_number = flask_request.form.get('id_number') or (j and j.get('id_number'))
+    email = flask_request.form.get('email') or (j and j.get('email'))
+    password = flask_request.form.get('password') or (j and j.get('password'))
+    role = flask_request.form.get('role') or (j and j.get('role'))
+    if not (name and id_number and email and password and role):
+        return ("Missing fields", 400)
+    try:
+        hashed = generate_password_hash(password)
+        new_uid = insert_user(name, email, hashed, role)
+        if role == 'empleado':
+            try:
+                insert_employee(name, 'Empleado', 0, id_number, email, new_uid)
+            except Exception:
+                pass
+    except Exception:
+        pass
     return redirect(url_for('dashboard_admin'))
 
 
@@ -428,6 +568,9 @@ def stream():
 
 @app.route('/export')
 def export():
+    # only admin can export
+    if 'user' not in session or session['user'].get('role') != 'admin':
+        return ("Forbidden", 403)
     # export tasks to excel using pandas
     tasks = list_tasks_detailed()
     # build dataframe with the same columns shown in the UI

@@ -33,7 +33,18 @@ for root, dirs, files in os.walk('.'):
                 pass
 
 # Ejecutar inicialización de la base de datos y datos de ejemplo
-subprocess.run(["python", "seed_data.py"], check=True)
+try:
+    subprocess.run(["python", "seed_data.py"], check=True)
+except subprocess.CalledProcessError as e:
+    print("seed_data.py falló:", e)
+    # continue; seed script already handles duplicates defensivamente
+
+# Ejecutar tests antes de iniciar
+print("Ejecutando tests...")
+res = subprocess.run(["pytest", "-q"]) 
+if res.returncode != 0:
+    print("Tests fallaron. No se iniciará la app.")
+    raise SystemExit(res.returncode)
 
 # Ejecutar la aplicación Flask
 subprocess.run(["python", "app.py"], check=True)

@@ -2,21 +2,134 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Payroll Tracker</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
   <nav class="navbar">
-    <h2>Payroll Tracker</h2>
-    {% if session.user_id %}
-    <div class="user-info">
-      <span>{{ session.user_name }}</span>
-      <a href="{{ url_for('logout') }}">Salir</a>
+      <div style="display:flex;gap:12px;align-items:center">
+      <h2 style="margin:0;font-size:18px;font-weight:700">EffiTrack</h2>
     </div>
-    {% endif %}
+    <div class="user-info">
+      {% if session.get('user') %}
+        <div style="position:relative;">
+          <button type="button" id="userBtn" class="btn-logout" title="{{ session.user.name }}" aria-label="Usuario">{{ session.user.name[0]|upper }}</button>
+          <div id="userMenu" class="user-menu" style="display:none; position:absolute; right:0; margin-top:8px; background:var(--panel); border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,0.12); padding:8px; z-index:1300; min-width:160px">
+              {% if session.user.role == 'admin' %}
+              <button type="button" id="openCreate" class="big-btn-sm" style="display:block; width:100%; margin-bottom:6px">Crear Empleado</button>
+            {% endif %}
+            <form id="logoutForm" method="GET" action="{{ url_for('logout') }}" style="margin:0;">
+              <button type="submit" class="btn-logout" style="width:100%;height:auto;padding:6px 10px;border-radius:6px;">⏻ Cerrar sesión</button>
+            </form>
+          </div>
+
+          {% if session.user.role == 'admin' %}
+          <!-- Modal for creating employee (admin only) -->
+          <div id="adminMenuModal" class="modal" style="display:none;">
+            <div class="modal-backdrop"></div>
+            <div class="modal-content" role="dialog" aria-modal="true" aria-label="Administración">
+              <button type="button" class="modal-close" aria-label="Cerrar">✕</button>
+              <h4 style="margin:0 0 8px 0">Crear Empleado (crea también usuario)</h4>
+              <form id="createEmployeeForm" method="POST" action="{{ url_for('admin_create_user') }}" style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
+                <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+                <div><input name="name" id="ce_name" placeholder="Nombre completo" required /><div class="field-error" id="err_name" style="display:none;color:#a00;font-size:0.9rem"></div></div>
+                <div><input name="id_number" id="ce_id" placeholder="Número de identificación" required /><div class="field-error" id="err_id" style="display:none;color:#a00;font-size:0.9rem"></div></div>
+                <div><input name="email" id="ce_email" placeholder="Correo" required /><div class="field-error" id="err_email" style="display:none;color:#a00;font-size:0.9rem"></div></div>
+                <div><input name="password" id="ce_pass" placeholder="Contraseña" type="password" required /><div class="field-error" id="err_pass" style="display:none;color:#a00;font-size:0.9rem"></div></div>
+                <div style="display:flex;flex-direction:column;gap:6px">
+                  <label for="ce_role" style="font-weight:600;margin-top:6px">Rol</label>
+                  <select name="role" id="ce_role" style="padding:8px;border-radius:6px;border:1px solid #ccc">
+                    <option value="empleado" selected>Empleado</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                </div>
+                <div style="display:flex;gap:8px;justify-content:flex-end"><button class="big-btn big-btn-blue big-btn-sm" type="submit">Crear</button></div>
+              </form>
+            </div>
+          </div>
+          {% endif %}
+        </div>
+      {% else %}
+        {# intentionally empty: remove 'Iniciar sesión' link per UX request #}
+      {% endif %}
+    </div>
   </nav>
-  <main>
-    {% block content %}{% endblock %}
-  </main>
+  <script>
+    (function(){
+      // logout confirmation
+      const logoutForm = document.getElementById('logoutForm');
+      if (logoutForm) {
+        logoutForm.addEventListener('submit', function(e){
+          if (!confirm('¿Deseas cerrar sesión?')) { e.preventDefault(); }
+        });
+      }
+
+      // user menu toggle (the circular initial button)
+      const userBtn = document.getElementById('userBtn');
+      const userMenu = document.getElementById('userMenu');
+      const adminModal = document.getElementById('adminMenuModal');
+      const openCreate = document.getElementById('openCreate');
+
+      function closeMenus() {
+        if (userMenu) userMenu.style.display = 'none';
+        if (adminModal) adminModal.style.display = 'none';
+      }
+
+      if (userBtn && userMenu) {
+        userBtn.addEventListener('click', function(e){
+          e.preventDefault();
+          e.stopPropagation();
+          userMenu.style.display = (userMenu.style.display === 'none' || !userMenu.style.display) ? 'block' : 'none';
+        });
+        // prevent clicks inside the menu from bubbling (avoid immediate hide)
+        userMenu.addEventListener('click', function(ev){ ev.stopPropagation(); });
+        // close when clicking outside
+        document.addEventListener('click', function(ev){
+          if (!userMenu.contains(ev.target) && ev.target !== userBtn) { userMenu.style.display = 'none'; }
+        });
+      }
+
+      // admin modal open from user menu
+      if (openCreate && adminModal) {
+        openCreate.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); adminModal.style.display = 'flex'; userMenu.style.display = 'none'; });
+      }
+      // modal close handlers
+      if (adminModal) {
+        const closeBtn = adminModal.querySelector('.modal-close');
+        const backdrop = adminModal.querySelector('.modal-backdrop');
+        if (closeBtn) closeBtn.addEventListener('click', closeMenus);
+        if (backdrop) backdrop.addEventListener('click', closeMenus);
+        // close on ESC
+        document.addEventListener('keydown', function(ev){ if (ev.key === 'Escape') closeMenus(); });
+      }
+
+      // client-side validation for create employee
+      const form = document.getElementById('createEmployeeForm');
+      if (form) {
+        form.addEventListener('submit', function(ev){
+          let ok = true;
+          const name = document.getElementById('ce_name');
+          const idn = document.getElementById('ce_id');
+          const email = document.getElementById('ce_email');
+          const pass = document.getElementById('ce_pass');
+          const role = document.getElementById('ce_role');
+          const reEmail = /^\S+@\S+\.\S+$/;
+          // reset
+          ['err_name','err_id','err_email','err_pass'].forEach(id=>{ const el = document.getElementById(id); if (el) el.style.display='none'; });
+          if (!name.value || name.value.trim().length < 3) { document.getElementById('err_name').textContent='Nombre requerido (min 3 caracteres)'; document.getElementById('err_name').style.display='block'; ok=false; }
+          if (!idn.value || !/^\d+$/.test(idn.value.trim())) { document.getElementById('err_id').textContent='ID numérico requerido'; document.getElementById('err_id').style.display='block'; ok=false; }
+          if (!email.value || !reEmail.test(email.value.trim())) { document.getElementById('err_email').textContent='Email inválido'; document.getElementById('err_email').style.display='block'; ok=false; }
+          if (!pass.value || pass.value.length < 6) { document.getElementById('err_pass').textContent='Contraseña mínima 6 caracteres'; document.getElementById('err_pass').style.display='block'; ok=false; }
+          if (!ok) { ev.preventDefault(); return false; }
+        });
+      }
+    })();
+  </script>
+  <div class="container">
+    <main>
+      {% block content %}{% endblock %}
+    </main>
+  </div>
 </body>
 </html>
